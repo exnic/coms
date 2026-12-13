@@ -16,21 +16,72 @@ if (process.platform === 'linux') {
 
 // On the first start of the AppImage: it adds itself to the applications menu
 // (shortcut + icon), so it can be started like any installed program.
+// The shortcut has its own file name (coms-appimage.desktop): versions up to 1.1.1 used
+// coms.desktop, which in the user folder hides the .deb package's shortcut of the same name.
+const LEGACY_DESKTOP = 'coms.desktop';
+const APPIMAGE_DESKTOP = 'coms-appimage.desktop';
+function userAppsDir() {
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(dataHome, 'applications');
+}
+/** The AppImage path a shortcut of ours starts, or null if it is not an AppImage shortcut */
+function appImageOf(desktopFile) {
+  try {
+    const m = fs.readFileSync(desktopFile, 'utf8').match(/^Exec="?([^"\n]+?\.AppImage)"?(\s|$)/im);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * Removes shortcuts of ours from the user folder that would get in the way:
+ * the old coms.desktop (always, when it starts an AppImage) and shortcuts to AppImages that no longer exist.
+ */
+function cleanUpShortcuts() {
+  const dir = userAppsDir();
+  for (const name of [LEGACY_DESKTOP, APPIMAGE_DESKTOP]) {
+    const file = path.join(dir, name);
+    const target = appImageOf(file);
+    if (!target) continue; // not ours (or does not exist): leave it alone
+    // The old name always goes (the AppImage recreates its own shortcut under the new name);
+    // the new one only if its AppImage no longer exists.
+    if (name === LEGACY_DESKTOP || !fs.existsSync(target)) {
+      try {
+        fs.unlinkSync(file);
+        console.log('removed old shortcut', file);
+      } catch {}
+      // The old shortcut's icon (coms.png in the user folder) also hides the .deb package's icon
+      if (name === LEGACY_DESKTOP) {
+        try {
+          fs.unlinkSync(path.join(path.dirname(dir), 'icons', 'hicolor', '512x512', 'apps', 'coms.png'));
+        } catch {}
+      }
+    }
+  }
+}
+
 function integrateAppImage() {
   const appImage = process.env.APPIMAGE;
-  if (process.platform !== 'linux' || !appImage) return;
+  if (process.platform !== 'linux') return;
+  // .deb / run from source: just clean up old AppImage shortcuts that hide this version
   try {
-    const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
-    const appsDir = path.join(dataHome, 'applications');
+    cleanUpShortcuts();
+  } catch {}
+  if (!appImage) return;
+  try {
+    const appsDir = userAppsDir();
+    const dataHome = path.dirname(appsDir);
     const iconDir = path.join(dataHome, 'icons', 'hicolor', '512x512', 'apps');
     fs.mkdirSync(appsDir, { recursive: true });
     fs.mkdirSync(iconDir, { recursive: true });
-    const iconPath = path.join(iconDir, 'coms.png');
+    const iconPath = path.join(iconDir, 'coms-appimage.png');
     fs.copyFileSync(path.join(__dirname, 'build', 'icon.png'), iconPath);
+    // If the .deb package is installed too, the two menu entries must be told apart
+    const debInstalled = fs.existsSync('/opt/Coms/coms');
     const desktop = [
       '[Desktop Entry]',
       'Type=Application',
-      'Name=Coms',
+      `Name=${debInstalled ? 'Coms (AppImage)' : 'Coms'}`,
       'Comment=Chat, calls and screen sharing',
       `Exec="${appImage}" %U`,
       `Icon=${iconPath}`,
@@ -39,7 +90,7 @@ function integrateAppImage() {
       'StartupWMClass=coms',
       ''
     ].join('\n');
-    const desktopFile = path.join(appsDir, 'coms.desktop');
+    const desktopFile = path.join(appsDir, APPIMAGE_DESKTOP);
     if (!fs.existsSync(desktopFile) || fs.readFileSync(desktopFile, 'utf8') !== desktop) {
       fs.writeFileSync(desktopFile, desktop, { mode: 0o755 });
     }

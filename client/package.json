@@ -1,7 +1,7 @@
 {
   "name": "coms",
   "productName": "Coms",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Chat, voice/video calls and screen sharing for small groups",
   "homepage": "https://github.com/exnic/coms",
   "main": "main.js",
