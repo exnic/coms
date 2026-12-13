@@ -32,6 +32,8 @@ const SLASH = '<line x1="3" y1="3" x2="21" y2="21" stroke="#e5484d" stroke-width
 const P = {
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z',
   headphones: 'M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h2a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9z',
+  block: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 6.3 12.9L7.1 5.7A8 8 0 0 1 12 4zM4 12c0-1.8.6-3.5 1.7-4.9l11.2 11.2A8 8 0 0 1 4 12z',
+  shield: 'M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3zm0 2.2 6 2.2V11c0 3.9-2.5 7.6-6 8.8-3.5-1.2-6-4.9-6-8.8V6.4l6-2.2z',
   bell: 'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z',
   'bell-off': 'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66a6.9 6.9 0 0 0-2.4 1.1L19 16.1V16zM3.3 2.3 2 3.6l3.3 3.3A7 7 0 0 0 5 9v7l-2 2v1h14.4l3 3 1.3-1.3L3.3 2.3z',
   gear: 'M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z',
@@ -311,6 +313,9 @@ function onMessage(msg) {
       S.voiceChannels = msg.voiceChannels;
       S.history = msg.history || {};
       S.verified = !!msg.verified;
+      S.admin = !!msg.admin;
+      S.adminState = null;
+      S.members = msg.members || [];
       S.dms = new Map();
       for (const d of msg.dms || []) S.dms.set(nameKey(d.with), { name: d.with, messages: d.messages || [] });
       S.users = new Map(msg.users.map((u) => [u.id, u]));
@@ -451,6 +456,21 @@ function onMessage(msg) {
       break;
     case 'error':
       toast(msg.message || 'Eroare', 'error');
+      break;
+    case 'members':
+      S.members = msg.members || [];
+      renderMembers();
+      renderDmList();
+      break;
+    case 'admin-state':
+      S.adminState = msg;
+      adminModalRender?.();
+      break;
+    case 'admin-alert':
+      onAdminAlert(msg);
+      break;
+    case 'admin-done':
+      toast(msg.message);
       break;
   }
 }
@@ -1595,10 +1615,28 @@ function renderMembers() {
         h('div', { class: 'm-names' }, h('div', { class: 'm-name', style: { color: u.id === S.me ? 'var(--text-strong)' : '' } }, u.name + (u.id === S.me ? ' (tu)' : '')), sub ? h('div', { class: 'm-sub' }, sub) : null),
         callBtn
       );
-    })
+    }),
+    ...offlineSection()
   );
   updateSpeakingUI();
 }
+function offlineSection() {
+  const off = offlineMembers();
+  if (!off.length) return [];
+  return [
+    h('div', { class: 'cat off-title' }, `Offline · ${off.length}`),
+    ...off.map((m) =>
+      h(
+        'div',
+        { class: 'member offline', onclick: (e) => offlinePopover(e, m), oncontextmenu: (e) => offlinePopover(e, m) },
+        h('div', { class: 'avatar md', style: { background: m.color || '#46525f' } }, initials(m.name), h('span', { class: 'status-dot st-offline', title: 'Offline' })),
+        h('div', { class: 'm-names' }, h('div', { class: 'm-name' }, m.name), h('div', { class: 'm-sub' }, `văzut ${fmtAgo(m.lastSeen)}`))
+      )
+    )
+  ];
+}
+// "vazut acum X" se actualizeaza singur
+setInterval(() => S.showMembers && S.members?.length && renderMembers(), 60000);
 
 /* ---------- Chat ---------- */
 function openText(id) {
@@ -1994,6 +2032,7 @@ function userPopover(e, uid) {
   const u = S.users.get(uid);
   if (!u) return;
   const pop = h('div', { class: 'popover' }, h('div', { class: 'p-head' }, avatar(u, 'md'), u.name + (uid === S.me ? ' (tu)' : '')));
+  if (uid !== S.me && S.admin) pop.append(...adminItems(u.name, true), h('div', { class: 'p-sep' }));
   if (uid !== S.me) {
     if (S.verified && u.verified) {
       pop.append(
@@ -2064,6 +2103,205 @@ function closePopover() {
 /* ============================================================
  * Modale
  * ============================================================ */
+/* ============================================================
+ * Membri offline + administrare server
+ * ============================================================ */
+function fmtAgo(ts) {
+  if (!ts) return 'niciodată';
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 60) return 'chiar acum';
+  if (s < 3600) return `acum ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `acum ${Math.floor(s / 3600)} h`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'ieri' : d < 30 ? `acum ${d} zile` : new Date(ts).toLocaleDateString('ro-RO');
+}
+const fmtDate = (ts) => (ts ? new Date(ts).toLocaleString('ro-RO', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+function onlineKeys() {
+  return new Set([...S.users.values()].map((u) => nameKey(u.name)));
+}
+function offlineMembers() {
+  const on = onlineKeys();
+  return (S.members || []).filter((m) => !on.has(nameKey(m.name))).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+}
+function offlinePopover(e, m) {
+  e.preventDefault();
+  e.stopPropagation();
+  closePopover();
+  const pop = h(
+    'div',
+    { class: 'popover' },
+    h('div', { class: 'p-head' }, avatar({ name: m.name, color: m.color }, 'md'), h('div', {}, m.name, h('div', { class: 'p-sub' }, `Offline · văzut ${fmtAgo(m.lastSeen)}`)))
+  );
+  if (S.verified && nameKey(m.name) !== myNameKey())
+    pop.append(h('button', { class: 'p-item', html: `${icon('chat')}<span>Trimite mesaj</span>`, onclick: () => (closePopover(), openDm(m.name)) }));
+  if (S.admin && nameKey(m.name) !== myNameKey()) pop.append(...adminItems(m.name, false));
+  if (pop.children.length === 1) pop.append(h('div', { class: 'p-sub', style: { padding: '4px 8px' } }, 'Nu e conectat acum.'));
+  $('#popover-root').append(pop);
+  const r = pop.getBoundingClientRect();
+  pop.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
+  pop.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
+  const onDoc = (ev) => !pop.contains(ev.target) && closePopover();
+  setTimeout(() => document.addEventListener('mousedown', onDoc), 0);
+  popClose = () => {
+    document.removeEventListener('mousedown', onDoc);
+    pop.remove();
+  };
+}
+/** Actiunile administratorului pentru o persoana */
+function adminItems(name, online) {
+  const items = [];
+  if (online)
+    items.push(
+      h('button', {
+        class: 'p-item',
+        html: `${icon('hangup')}<span>Deconectează</span>`,
+        onclick: () => {
+          closePopover();
+          if (confirm(`Deconectezi pe ${name}? Se poate conecta din nou dacă are parola.`)) send({ t: 'admin-kick', name });
+        }
+      })
+    );
+  items.push(
+    h('button', {
+      class: 'p-item danger',
+      html: `${icon('block')}<span>Blochează accesul</span>`,
+      onclick: () => (closePopover(), openBanDialog(name))
+    })
+  );
+  return items;
+}
+function openBanDialog(name) {
+  const m = S.adminState?.members.find((x) => x.key === nameKey(name));
+  const withIp = h('input', { type: 'checkbox', checked: true });
+  const box = h(
+    'div',
+    { class: 'modal small' },
+    h('h2', {}, `Blochezi pe ${name}?`),
+    h('p', { class: 'muted' }, 'Va fi deconectat imediat și nu se mai poate conecta cu acest nume și nici cu aplicația lui.'),
+    m?.lastIp && !/^(127\.|::1)/.test(m.lastIp)
+      ? h('label', { class: 'check' }, withIp, `Blochează și adresa ${m.lastIp}`)
+      : null,
+    h('p', { class: 'hint' }, 'Dacă nu știi de unde are parola, schimbă și parola serverului (Setări → Administrare) și dă-o doar prietenilor.'),
+    h(
+      'div',
+      { class: 'modal-foot' },
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'),
+      h('button', { class: 'btn danger', onclick: () => (send({ t: 'admin-ban', name, withIp: withIp.checked }), close()) }, 'Blochează')
+    )
+  );
+  const close = openModal(box);
+}
+let adminModalRender = null;
+function openAdminPanel() {
+  const body = h('div', { class: 'admin-body' });
+  const pw1 = h('input', { type: 'password', placeholder: 'parola nouă (minim 8 caractere)', maxlength: 128 });
+  const pw2 = h('input', { type: 'password', placeholder: 'repetă parola nouă', maxlength: 128 });
+  const pwErr = h('div', { class: 'login-error' });
+  const changePw = () => {
+    pwErr.textContent = '';
+    if (pw1.value.length < 8) return (pwErr.textContent = 'Parola trebuie să aibă minim 8 caractere.');
+    if (pw1.value !== pw2.value) return (pwErr.textContent = 'Parolele nu coincid.');
+    if (!confirm('Schimbi parola serverului? Toți prietenii vor trebui să pună parola nouă în Setări data viitoare când se conectează.')) return;
+    send({ t: 'admin-password', password: pw1.value });
+    // Si aplicatia ta tine minte parola noua
+    S.settings.password = pw1.value;
+    saveSettings();
+    pw1.value = pw2.value = '';
+  };
+  const render = () => {
+    const st = S.adminState;
+    if (!st) return body.replaceChildren(h('div', { class: 'muted' }, 'Se încarcă…'));
+    const rows = [...st.members].sort((a, b) => (b.online - a.online) || (b.lastSeen || 0) - (a.lastSeen || 0));
+    body.replaceChildren(
+      h('div', { class: 'section-title' }, `Cine are acces · ${rows.length}`),
+      h(
+        'div',
+        { class: 'admin-table' },
+        h('div', { class: 'at-row at-head' }, h('span', {}, 'Nume'), h('span', {}, 'Ultima dată'), h('span', {}, 'Adresă'), h('span', {}, '')),
+        ...rows.map((m) =>
+          h(
+            'div',
+            { class: `at-row ${m.online ? 'on' : ''}` },
+            h(
+              'span',
+              { class: 'at-name' },
+              h('span', { class: `st-dot`, style: { background: m.online ? 'var(--green)' : 'var(--muted)' } }),
+              m.name,
+              m.admin ? h('span', { class: 'tag' }, 'admin') : null,
+              !m.verified ? h('span', { class: 'tag warn', title: 'Aplicație veche (1.0.x): numele nu e protejat' }, 'nume neprotejat') : null
+            ),
+            h('span', { title: `Prima dată: ${fmtDate(m.firstSeen)}\nUltima dată: ${fmtDate(m.lastSeen)}` }, m.online ? 'conectat acum' : fmtAgo(m.lastSeen)),
+            h('span', { class: 'at-ip' }, m.lastIp || '—'),
+            h(
+              'span',
+              { class: 'at-actions' },
+              m.admin || m.key === myNameKey()
+                ? null
+                : [
+                    m.online ? h('button', { class: 'btn ghost sm', onclick: () => confirm(`Deconectezi pe ${m.name}?`) && send({ t: 'admin-kick', name: m.name }) }, 'Deconectează') : null,
+                    h('button', { class: 'btn danger sm', onclick: () => openBanDialog(m.name) }, 'Blochează'),
+                    !m.online
+                      ? h('button', { class: 'btn ghost sm', title: 'Scoate din listă (numele devine liber)', onclick: () => confirm(`Ștergi pe ${m.name} din listă? Numele lui devine liber.`) && send({ t: 'admin-forget', name: m.name }) }, 'Șterge')
+                      : null
+                  ]
+            )
+          )
+        )
+      ),
+      h('div', { class: 'section-title' }, `Blocați · ${st.bans.length}`),
+      st.bans.length
+        ? h(
+            'div',
+            { class: 'admin-table' },
+            ...st.bans.map((b) =>
+              h(
+                'div',
+                { class: 'at-row' },
+                h('span', { class: 'at-name' }, b.name),
+                h('span', {}, `din ${fmtDate(b.at)}`),
+                h('span', { class: 'at-ip' }, b.ip || '—'),
+                h('span', { class: 'at-actions' }, h('button', { class: 'btn ghost sm', onclick: () => confirm(`Deblochezi pe ${b.name}?`) && send({ t: 'admin-unban', key: b.key }) }, 'Deblochează'))
+              )
+            )
+          )
+        : h('div', { class: 'muted small' }, 'Nimeni nu e blocat.'),
+      h('div', { class: 'section-title' }, 'Parola serverului'),
+      st.passwordFromEnv
+        ? h('div', { class: 'muted small' }, 'Parola e setată din variabila COMS_PASSWORD pe server.')
+        : h('div', { class: 'opts-row' }, pw1, pw2),
+      st.passwordFromEnv ? null : pwErr,
+      st.passwordFromEnv ? null : h('div', {}, h('button', { class: 'btn primary', onclick: changePw }, 'Schimbă parola'))
+    );
+  };
+  const box = h(
+    'div',
+    { class: 'modal settings admin-modal' },
+    h('h2', {}, 'Administrare server'),
+    h('p', { class: 'muted' }, 'Toți cei care au intrat vreodată pe server. Dacă vezi pe cineva necunoscut, blochează-l și schimbă parola.'),
+    body,
+    h('div', { class: 'modal-foot' }, h('button', { class: 'btn primary', onclick: () => close() }, 'Gata'))
+  );
+  adminModalRender = render;
+  const close = openModal(box, { onClose: () => (adminModalRender = null) });
+  render();
+}
+function onAdminAlert(msg) {
+  if (msg.kind !== 'new-member') return;
+  const text = `Persoană nouă pe server: ${msg.name}${msg.ip ? ` (${msg.ip})` : ''}`;
+  toast(text);
+  // Alerta de securitate: apare chiar si pe "Nu deranjati", dar fara sunet
+  if ('Notification' in window && Notification.permission === 'granted' && !appFocused()) {
+    try {
+      const n = new Notification('Coms · persoană nouă', { body: `${msg.name} a intrat pentru prima dată pe server.`, tag: 'new-member', silent: true });
+      n.onclick = () => {
+        window.coms?.focusWindow ? window.coms.focusWindow() : window.focus();
+        openAdminPanel();
+        n.close();
+      };
+    } catch {}
+  }
+}
+
 function openModal(content, { onClose, dismissable = true } = {}) {
   const back = h('div', { class: 'modal-backdrop' }, content);
   let closed = false;
@@ -2465,6 +2703,19 @@ async function openSettings() {
       h('label', {}, 'Cameră', f.cam),
       h('label', { class: 'check' }, f.ns, 'Suprimare zgomot'),
       h('label', { class: 'check' }, f.ec, 'Anulare ecou'),
+      S.admin
+        ? h(
+            'div',
+            {},
+            h('div', { class: 'section-title' }, 'Administrare server'),
+            h(
+              'div',
+              { class: 'update-row' },
+              h('span', { class: 'hint' }, 'Vezi cine are acces, deconectează sau blochează pe cineva, schimbă parola.'),
+              h('button', { class: 'btn ghost', type: 'button', onclick: () => (close(), openAdminPanel()) }, 'Deschide')
+            )
+          )
+        : null,
       h('div', { class: 'section-title' }, 'Notificări'),
       h('label', {}, 'Notificări pe desktop', f.notify),
       h('label', { class: 'check' }, f.notifySound, 'Sunet la mesaje noi'),

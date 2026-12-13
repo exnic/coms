@@ -39,7 +39,10 @@ if (!fs.existsSync(CONFIG_PATH)) {
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8').replace(/^﻿/, ''));
 const config = { ...DEFAULT_CONFIG, ...readJson(CONFIG_PATH) };
 const PORT = Number(process.env.PORT || config.port);
-const PASSWORD = process.env.COMS_PASSWORD ?? config.password ?? '';
+const PASSWORD_FROM_ENV = process.env.COMS_PASSWORD !== undefined;
+let PASSWORD = process.env.COMS_PASSWORD ?? config.password ?? '';
+/** Administratorii: nume din config.json ("admins": ["Leo"]). Conteaza doar daca numele e revendicat (cheie secreta). */
+const adminKeys = () => (Array.isArray(config.admins) ? config.admins : []).map((n) => String(n).trim().toLowerCase());
 
 // ---------- Istoric mesaje ----------
 let history = {};
@@ -47,23 +50,31 @@ let history = {};
 let dms = {};
 /** Nume revendicate: nume mic -> { name, hash } (hash = sha256 al cheii secrete a persoanei) */
 let identities = {};
+/** Toti cei care au intrat vreodata: nume mic -> { name, color, firstSeen, lastSeen, lastIp, verified } */
+let members = {};
+/** Accese blocate: [{ key, name, hash, ip, at, by }] */
+let bans = [];
 try {
   if (fs.existsSync(DATA_PATH)) {
     const d = readJson(DATA_PATH);
     history = d.history || {};
     dms = d.dms || {};
     identities = d.identities || {};
+    members = d.members || {};
+    bans = Array.isArray(d.bans) ? d.bans : [];
   }
 } catch (e) {
   console.warn('[coms] Nu am putut citi data.json:', e.message);
 }
 for (const c of config.textChannels) history[c.id] = history[c.id] || [];
+// Cei care si-au revendicat numele inainte de lista de membri apar si ei in lista
+for (const [k, idn] of Object.entries(identities)) if (!members[k]) members[k] = { name: idn.name, verified: true, firstSeen: null, lastSeen: null };
 
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    fs.writeFile(DATA_PATH, JSON.stringify({ history, dms, identities }), (err) => {
+    fs.writeFile(DATA_PATH, JSON.stringify({ history, dms, identities, members, bans }), (err) => {
       if (err) console.warn('[coms] Eroare la salvare:', err.message);
     });
   }, 1000);
@@ -119,6 +130,119 @@ function publicUser(c) {
 }
 function broadcastPresence() {
   broadcast({ t: 'users', users: [...clients.values()].map(publicUser) });
+}
+
+/* ---------- Membri (si offline) + administrare ---------- */
+const isAdmin = (c) => !!(c && c.verified && adminKeys().includes(nameKey(c.name)));
+const isLocalIp = (ip) => !ip || ip === '127.0.0.1' || ip === '::1';
+function publicMembers() {
+  const banned = new Set(bans.map((b) => b.key));
+  return Object.entries(members)
+    .filter(([k]) => !banned.has(k))
+    .map(([, m]) => ({ name: m.name, color: m.color, lastSeen: m.lastSeen }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+function adminState() {
+  const admins = adminKeys();
+  return {
+    t: 'admin-state',
+    members: Object.entries(members).map(([k, m]) => ({
+      key: k,
+      name: m.name,
+      firstSeen: m.firstSeen,
+      lastSeen: m.lastSeen,
+      lastIp: m.lastIp,
+      verified: !!m.verified,
+      admin: admins.includes(k),
+      online: [...clients.values()].some((c) => nameKey(c.name) === k)
+    })),
+    bans: bans.map((b) => ({ key: b.key, name: b.name, ip: b.ip || null, at: b.at, by: b.by })),
+    passwordFromEnv: PASSWORD_FROM_ENV,
+    hasPassword: !!PASSWORD
+  };
+}
+function broadcastMembers() {
+  broadcast({ t: 'members', members: publicMembers() });
+  const st = adminState();
+  for (const c of clients.values()) if (isAdmin(c)) send(c, st);
+}
+function toAdmins(msg) {
+  for (const c of clients.values()) if (isAdmin(c)) send(c, msg);
+}
+/** Deconecteaza pe cineva cu un mesaj (si clientii vechi nu se mai reconecteaza singuri) */
+function dropClient(c, message) {
+  try {
+    c.ws.send(JSON.stringify({ t: 'auth-failed', reason: 'kicked', message }));
+  } catch {}
+  setTimeout(() => c.ws.terminate(), 200);
+}
+function findBan(key, secret, ip) {
+  const hash = secret ? sha256(secret) : null;
+  return bans.find((b) => b.key === key || (hash && b.hash === hash) || (b.ip && b.ip === ip));
+}
+function handleAdmin(client, msg) {
+  if (!isAdmin(client)) return send(client, { t: 'error', message: 'Doar administratorul serverului poate face asta.' });
+  const key = nameKey(msg.name || '');
+  const target = members[key];
+  const done = (text) => {
+    send(client, { t: 'admin-done', message: text });
+    scheduleSave();
+    broadcastMembers();
+  };
+  switch (msg.t) {
+    case 'admin-kick': {
+      const conns = [...clients.values()].filter((c) => nameKey(c.name) === key);
+      if (!conns.length) return send(client, { t: 'error', message: 'Persoana nu e conectată.' });
+      if (key === nameKey(client.name)) return send(client, { t: 'error', message: 'Nu te poți deconecta singur de aici.' });
+      for (const c of conns) dropClient(c, 'Ai fost deconectat de administratorul serverului.');
+      console.warn(`[coms] ! ${client.name} l-a deconectat pe ${target?.name || key}`);
+      return done(`${target?.name || key} a fost deconectat.`);
+    }
+    case 'admin-ban': {
+      if (!target) return send(client, { t: 'error', message: 'Persoana nu există în listă.' });
+      if (key === nameKey(client.name) || adminKeys().includes(key)) return send(client, { t: 'error', message: 'Nu poți bloca un administrator.' });
+      if (bans.some((b) => b.key === key)) return send(client, { t: 'error', message: 'Persoana e deja blocată.' });
+      const ip = msg.withIp && !isLocalIp(target.lastIp) ? target.lastIp : null;
+      bans.push({ key, name: target.name, hash: identities[key]?.hash || null, ip, at: Date.now(), by: client.name });
+      for (const c of clients.values()) {
+        if (nameKey(c.name) === key || (ip && c.ip === ip)) dropClient(c, 'Accesul tău pe acest server a fost blocat.');
+      }
+      console.warn(`[coms] ! ${client.name} l-a blocat pe ${target.name}${ip ? ` (si adresa ${ip})` : ''}`);
+      return done(`${target.name} a fost blocat${ip ? ' (și adresa lui)' : ''}.`);
+    }
+    case 'admin-unban': {
+      const i = bans.findIndex((b) => b.key === nameKey(msg.key || ''));
+      if (i < 0) return;
+      const [b] = bans.splice(i, 1);
+      console.log(`[coms] ${client.name} l-a deblocat pe ${b.name}`);
+      return done(`${b.name} a fost deblocat.`);
+    }
+    case 'admin-forget': {
+      if (!target) return;
+      if ([...clients.values()].some((c) => nameKey(c.name) === key)) return send(client, { t: 'error', message: 'Persoana e conectată. Deconecteaz-o întâi.' });
+      if (adminKeys().includes(key)) return send(client, { t: 'error', message: 'Nu poți șterge un administrator.' });
+      delete members[key];
+      // Numele devine liber doar daca persoana nu e blocata (altfel ramane rezervat)
+      if (!bans.some((b) => b.key === key)) delete identities[key];
+      console.log(`[coms] ${client.name} l-a sters din lista pe ${target.name}`);
+      return done(`${target.name} a fost șters din listă.`);
+    }
+    case 'admin-password': {
+      if (PASSWORD_FROM_ENV) return send(client, { t: 'error', message: 'Parola e setată din variabila COMS_PASSWORD; schimb-o acolo.' });
+      const pw = String(msg.password || '');
+      if (pw.length < 8 || pw.length > 128) return send(client, { t: 'error', message: 'Parola trebuie să aibă între 8 și 128 de caractere.' });
+      PASSWORD = pw;
+      config.password = pw;
+      let onDisk = {};
+      try {
+        onDisk = readJson(CONFIG_PATH);
+      } catch {}
+      onDisk.password = pw;
+      fs.writeFile(CONFIG_PATH, JSON.stringify(onDisk, null, 2), (err) => err && console.warn('[coms] Nu am putut salva parola:', err.message));
+      console.warn(`[coms] ! ${client.name} a schimbat parola serverului`);
+      return done('Parola serverului a fost schimbată. Cei conectați acum rămân conectați; data viitoare le trebuie parola nouă.');
+    }
+  }
 }
 
 function leaveRoom(client) {
@@ -505,6 +629,13 @@ function handle(client, msg) {
       broadcastPresence();
       break;
     }
+    case 'admin-kick':
+    case 'admin-ban':
+    case 'admin-unban':
+    case 'admin-forget':
+    case 'admin-password':
+      handleAdmin(client, msg);
+      break;
     case 'status': {
       const st = STATUSES.includes(msg.status) ? msg.status : 'online';
       if (client.status === st) return;
@@ -740,6 +871,13 @@ wss.on('connection', (ws, req) => {
       // Numele revendicate se pot folosi doar cu cheia lor secreta
       const claim = identities[nameKey(name)];
       const secret = typeof msg.identity === 'string' && /^[a-f0-9]{64}$/.test(msg.identity) ? msg.identity : null;
+      // Acces blocat de administrator (dupa nume, cheia aplicatiei sau adresa)
+      const ban = findBan(nameKey(name), secret, ip);
+      if (ban) {
+        console.warn(`[coms] ! acces refuzat (blocat): "${name}" de la ${ip}`);
+        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'banned', message: 'Accesul tău pe acest server a fost blocat.' }));
+        return ws.close();
+      }
       if (claim && claim.hash !== (secret && sha256(secret))) {
         ws.send(JSON.stringify({ t: 'auth-failed', reason: 'name-taken', message: `Numele „${claim.name}” e deja folosit de altcineva pe acest server. Alege alt nume.` }));
         return ws.close();
@@ -755,11 +893,17 @@ wss.on('connection', (ws, req) => {
       }
       clearTimeout(helloTimer);
       authFails.delete(ip);
+      const mk = nameKey(name);
+      const isNew = !members[mk];
+      const color = members[mk]?.color || COLORS[Math.floor(Math.random() * COLORS.length)];
+      members[mk] = { ...members[mk], name, color, firstSeen: members[mk]?.firstSeen || Date.now(), lastSeen: Date.now(), lastIp: ip, verified };
+      scheduleSave();
       client = {
         id: shortId(),
         ws,
+        ip,
         name,
-        color: COLORS[Math.floor(Math.random() * COLORS.length)],
+        color,
         room: null,
         status: STATUSES.includes(msg.status) ? msg.status : 'online',
         media: { muted: false, deafened: false, camera: false, screen: false },
@@ -780,10 +924,17 @@ wss.on('connection', (ws, req) => {
         voiceChannels: config.voiceChannels,
         history,
         verified,
+        admin: isAdmin(client),
         dms: verified ? dmsFor(name) : [],
-        users: [...clients.values()].map(publicUser)
+        users: [...clients.values()].map(publicUser),
+        members: publicMembers()
       });
+      if (isNew) {
+        console.warn(`[coms] * persoana noua pe server: "${name}" (${ip})`);
+        toAdmins({ t: 'admin-alert', kind: 'new-member', name, ip, verified });
+      }
       broadcastPresence();
+      broadcastMembers();
       return;
     }
     try {
@@ -803,7 +954,13 @@ wss.on('connection', (ws, req) => {
     fileTokens.delete(client.fileToken);
     leaveRoom(client);
     clients.delete(client.id);
+    const m = members[nameKey(client.name)];
+    if (m) {
+      m.lastSeen = Date.now();
+      scheduleSave();
+    }
     broadcastPresence();
+    broadcastMembers();
   });
 });
 
