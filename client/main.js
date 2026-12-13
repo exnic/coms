@@ -1,7 +1,7 @@
 // Coms – procesul principal Electron
 'use strict';
 
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -165,6 +165,9 @@ function createWindow() {
   });
 }
 
+// Pe Windows, notificarile apar doar daca aplicatia are un ID (acelasi ca in installer)
+if (process.platform === 'win32') app.setAppUserModelId('com.coms.app');
+
 app.whenReady().then(() => {
   integrateAppImage();
   const ses = session.defaultSession;
@@ -220,6 +223,24 @@ app.whenReady().then(() => {
 
   ipcMain.on('attention', () => {
     if (win && !win.isFocused()) win.flashFrame(true);
+  });
+
+  // Numarul de mesaje necitite pe iconita (Windows: bulina peste iconita din bara de activitati)
+  ipcMain.on('set-badge', (_e, req) => {
+    const count = Math.max(0, Math.floor(Number(req?.count) || 0));
+    try {
+      app.setBadgeCount(count);
+    } catch {}
+    if (process.platform === 'win32' && win && !win.isDestroyed()) {
+      const img = count && /^data:image\/png;base64,/.test(String(req?.image)) ? nativeImage.createFromDataURL(req.image) : null;
+      win.setOverlayIcon(img, count ? `${count} mesaje necitite` : '');
+    }
+  });
+  ipcMain.on('focus-window', () => {
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
   });
 
   ipcMain.handle('check-update', (_e, manual) => checkForUpdate(!!manual));

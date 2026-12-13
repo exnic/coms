@@ -88,6 +88,7 @@ function formatText(text) {
   const codes = [];
   s = s.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   s = s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/(^|\s)(@[\p{L}\p{N}_.-]+)/gu, '$1<span class="mention">$2</span>');
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
@@ -113,7 +114,9 @@ const DEFAULT_SETTINGS = {
   localMutes: {},
   // Cheie secreta generata o singura data: dovedeste serverului ca numele e al tau
   // (necesara pentru mesajele private).
-  identity: ''
+  identity: '',
+  notify: 'all', // all | mentions | off
+  notifySound: true
 };
 function loadSettings() {
   try {
@@ -304,9 +307,11 @@ function onMessage(msg) {
       for (const d of msg.dms || []) S.dms.set(nameKey(d.with), { name: d.with, messages: d.messages || [] });
       S.users = new Map(msg.users.map((u) => [u.id, u]));
       if (!S.currentText || !chatExists(S.currentText)) S.currentText = S.textChannels[0]?.id;
+      initRead();
       $('#conn-banner').classList.add('hidden');
       hideLogin();
       renderAll();
+      updateUnreadUI();
       sendMedia();
       break;
     }
@@ -327,11 +332,7 @@ function onMessage(msg) {
       const list = (S.history[msg.channel] = S.history[msg.channel] || []);
       list.push(msg.msg);
       if (msg.channel === S.currentText && S.view === 'chat') appendMessage(msg.msg, list[list.length - 2]);
-      else {
-        S.unread.add(msg.channel);
-        renderTextChannels();
-      }
-      if (msg.msg.authorId !== S.me && (document.hidden || msg.channel !== S.currentText)) sounds.message();
+      onIncomingMessage(msg.channel, msg.msg);
       break;
     }
     case 'dm': {
@@ -341,9 +342,8 @@ function onMessage(msg) {
       list.push(msg.msg);
       const id = 'dm:' + k;
       if (id === S.currentText && S.view === 'chat') appendMessage(msg.msg, list[list.length - 2]);
-      else S.unread.add(id);
-      renderDmList();
-      if (msg.msg.authorId !== S.me && (document.hidden || id !== S.currentText)) sounds.message();
+      onIncomingMessage(id, msg.msg);
+      if (isMine(msg.msg)) markRead(id);
       break;
     }
     case 'channels': {
@@ -480,6 +480,142 @@ function* allChatLists() {
   yield* Object.values(S.history);
   for (const d of S.dms.values()) yield d.messages;
 }
+/* ---------- Mesaje necitite (se tin minte intre porniri, per server) ---------- */
+S.lastRead = {}; // id conversatie -> timestamp ultimului mesaj citit
+S.divider = null; // { id, ts } linia "Mesaje noi"
+const readKey = () => 'coms-read:' + normalizeUrl(S.settings.server);
+function loadRead() {
+  try {
+    S.lastRead = JSON.parse(localStorage.getItem(readKey()) || '{}');
+  } catch {
+    S.lastRead = {};
+  }
+}
+let readSaveTimer = null;
+function saveRead() {
+  clearTimeout(readSaveTimer);
+  readSaveTimer = setTimeout(() => localStorage.setItem(readKey(), JSON.stringify(S.lastRead)), 300);
+}
+const myNameKey = () => nameKey(S.users.get(S.me)?.name || S.settings.name);
+const isMine = (m) => m.authorId === S.me || nameKey(m.author) === myNameKey();
+function mentionsMe(m) {
+  const t = String(m.text || '').toLowerCase();
+  if (!t.includes('@')) return false;
+  if (/(^|\s)@(toti|toți|everyone|all)\b/.test(t)) return true;
+  const n = myNameKey();
+  const i = t.indexOf('@' + n);
+  return i >= 0 && !/[\p{L}\p{N}_]/u.test(t.charAt(i + 1 + n.length) || ' ');
+}
+function allChatIds() {
+  return [...S.textChannels.map((c) => c.id), ...[...S.dms.keys()].map((k) => 'dm:' + k)];
+}
+function lastTs(id) {
+  const l = chatList(id);
+  return l.length ? l[l.length - 1].ts : 0;
+}
+/** La prima conectare pe un server, tot ce exista deja e considerat citit */
+function initRead() {
+  const first = localStorage.getItem(readKey()) === null;
+  loadRead();
+  // Doar la prima conectare pe acest server; conversatiile aparute ulterior raman necitite
+  if (first) {
+    for (const id of allChatIds()) S.lastRead[id] = lastTs(id);
+    localStorage.setItem(readKey(), JSON.stringify(S.lastRead));
+  }
+}
+function unreadInfo(id) {
+  const since = S.lastRead[id] ?? 0;
+  let count = 0;
+  let mentions = 0;
+  for (const m of chatList(id)) {
+    if (m.ts <= since || isMine(m)) continue;
+    count++;
+    if (mentionsMe(m)) mentions++;
+  }
+  return { count, mentions };
+}
+const appFocused = () => document.hasFocus() && !document.hidden;
+const isViewing = (id) => S.view === 'chat' && S.currentText === id && appFocused();
+function markRead(id) {
+  if (!id || !chatExists(id)) return;
+  const t = lastTs(id);
+  if ((S.lastRead[id] ?? -1) < t) {
+    S.lastRead[id] = t;
+    saveRead();
+  }
+  updateUnreadUI();
+}
+function unreadBadge(id) {
+  const { count, mentions } = unreadInfo(id);
+  if (!count) return null;
+  // DM: numarul tuturor mesajelor; canal: numarul mentiunilor (altfel doar textul ingrosat)
+  const n = isDm(id) ? count : mentions;
+  return n ? h('span', { class: 'badge', title: `${count} necitite` }, n > 99 ? '99+' : String(n)) : null;
+}
+let lastBadge = -1;
+function updateUnreadUI() {
+  let total = 0;
+  let important = 0;
+  for (const id of allChatIds()) {
+    const { count, mentions } = unreadInfo(id);
+    total += count;
+    important += isDm(id) ? count : mentions;
+  }
+  document.title = total ? `(${total}) Coms` : 'Coms';
+  renderTextChannels();
+  renderDmList();
+  if (important !== lastBadge && window.coms?.setBadge) {
+    lastBadge = important;
+    window.coms.setBadge(important, important ? badgeImage(important) : '');
+  }
+}
+/** Bulina rosie cu numar, pentru iconita din bara de activitati (Windows) */
+function badgeImage(n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f23f43';
+  g.beginPath();
+  g.arc(16, 16, 16, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#fff';
+  g.font = `bold ${n > 9 ? 17 : 21}px sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(n > 99 ? '99+' : String(n), 16, 17);
+  return c.toDataURL('image/png');
+}
+
+/* ---------- Notificari ---------- */
+function askNotifyPermission() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  Notification.requestPermission().catch(() => {});
+}
+function onIncomingMessage(id, m) {
+  if (isMine(m)) return;
+  if (isViewing(id)) return markRead(id);
+  updateUnreadUI();
+  const mode = S.settings.notify || 'all';
+  if (mode === 'off') return;
+  if (mode === 'mentions' && !isDm(id) && !mentionsMe(m)) return;
+  if (S.settings.notifySound !== false) sounds.message();
+  window.coms?.attention?.();
+  if (appFocused() || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const title = isDm(id) ? m.author : `${m.author} în #${chatTitle(id)}`;
+  const body = (m.text || (m.file ? `📎 ${m.file.name}` : '')).slice(0, 200);
+  try {
+    const n = new Notification(title, { body, tag: id, silent: true });
+    n.onclick = () => {
+      if (window.coms?.focusWindow) window.coms.focusWindow();
+      else window.focus();
+      openText(id);
+      n.close();
+    };
+  } catch {}
+}
+window.addEventListener('focus', () => S.view === 'chat' && markRead(S.currentText));
+document.addEventListener('visibilitychange', () => !document.hidden && S.view === 'chat' && markRead(S.currentText));
+
 function openDm(name) {
   if (!S.verified) return toast('Serverul nu suportă încă mesaje private.', 'error');
   const k = nameKey(name);
@@ -1072,12 +1208,13 @@ function renderTextChannels() {
       h(
         'div',
         {
-          class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${S.unread.has(c.id) ? 'unread' : ''}`,
+          class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${unreadInfo(c.id).count ? 'unread' : ''}`,
           onclick: () => openText(c.id),
           oncontextmenu: (e) => (e.preventDefault(), openChannelDialog('text', c))
         },
         h('span', { class: 'ch-icon' }, '#'),
         h('span', { class: 'ch-name' }, c.name),
+        unreadBadge(c.id),
         editButton('text', c)
       )
     )
@@ -1097,13 +1234,13 @@ function renderDmList() {
       return h(
         'div',
         {
-          class: `channel ${S.view === 'chat' && S.currentText === id ? 'active' : ''} ${S.unread.has(id) ? 'unread' : ''}`,
+          class: `channel ${S.view === 'chat' && S.currentText === id ? 'active' : ''} ${unreadInfo(id).count ? 'unread' : ''}`,
           onclick: () => openText(id),
           title: online.has(k) ? 'Online' : 'Offline'
         },
         h('div', { class: `avatar dm-avatar`, style: { background: u?.color || '#4e5058', opacity: online.has(k) ? 1 : 0.5 } }, initials(d.name)),
         h('span', { class: 'ch-name' }, d.name),
-        S.unread.has(id) ? h('span', { class: 'unread-dot' }) : null
+        unreadBadge(id)
       );
     })
   );
@@ -1295,8 +1432,9 @@ function renderMembers() {
 
 /* ---------- Chat ---------- */
 function openText(id) {
+  // Linia "Mesaje noi" apare deasupra primului mesaj necitit
+  S.divider = unreadInfo(id).count ? { id, ts: S.lastRead[id] ?? 0 } : null;
   S.currentText = id;
-  S.unread.delete(id);
   setView('chat');
 }
 
@@ -1306,7 +1444,6 @@ function setView(view) {
   $('#chat-view').classList.toggle('hidden', view !== 'chat');
   $('#call-view').classList.toggle('hidden', view !== 'call');
   if (view === 'chat') {
-    S.unread.delete(S.currentText);
     renderMessages();
     setTimeout(() => $('#msg-input').focus(), 0);
   }
@@ -1467,12 +1604,13 @@ function uploadOne(file, channel) {
 function messageNode(m, prev) {
   const grouped = prev && prev.authorId === m.authorId && prev.author === m.author && m.ts - prev.ts < 5 * 60 * 1000;
   const user = { id: m.authorId, name: m.author, color: m.color };
+  const mention = !isMine(m) && mentionsMe(m) ? ' mention-me' : '';
   if (grouped) {
-    return h('div', { class: 'msg' }, h('div', { class: 'msg-gutter msg-time-hover' }, fmtShort(m.ts)), h('div', { class: 'msg-body' }, messageContent(m)));
+    return h('div', { class: 'msg' + mention }, h('div', { class: 'msg-gutter msg-time-hover' }, fmtShort(m.ts)), h('div', { class: 'msg-body' }, messageContent(m)));
   }
   return h(
     'div',
-    { class: 'msg head' },
+    { class: 'msg head' + mention },
     h('div', { class: 'msg-gutter' }, avatar(user, 'lg')),
     h(
       'div',
@@ -1494,19 +1632,38 @@ function renderMessages() {
       ? h('div', { class: 'msg-empty' }, h('h2', {}, title), h('div', { class: 'muted' }, `Începutul conversației private cu ${title}. Doar voi doi vedeți aceste mesaje.`))
       : h('div', { class: 'msg-empty' }, h('h2', {}, `Bine ai venit pe #${title}!`), h('div', { class: 'muted' }, `Acesta este începutul canalului #${title}.`))
   ];
-  list.forEach((m, i) => nodes.push(messageNode(m, list[i - 1])));
+  let dividerEl = null;
+  list.forEach((m, i) => {
+    if (!dividerEl && S.divider?.id === id && m.ts > S.divider.ts && !isMine(m)) {
+      dividerEl = newDivider();
+      nodes.push(dividerEl);
+      nodes.push(messageNode(m, null));
+    } else nodes.push(messageNode(m, list[i - 1]));
+  });
   box.replaceChildren(...nodes);
-  box.scrollTop = box.scrollHeight;
+  if (dividerEl) dividerEl.scrollIntoView({ block: 'center' });
+  else box.scrollTop = box.scrollHeight;
   $('#msg-input').placeholder = isDm(id) ? `Trimite un mesaj lui ${title}` : `Trimite un mesaj în #${title}`;
-  renderTextChannels();
-  renderDmList();
+  if (appFocused()) markRead(id);
+  else updateUnreadUI();
+}
+
+function newDivider() {
+  return h('div', { class: 'new-divider' }, h('span', {}, 'Mesaje noi'));
 }
 
 function appendMessage(m, prev) {
   const box = $('#messages');
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  box.append(messageNode(m, prev));
-  if (nearBottom || m.authorId === S.me) box.scrollTop = box.scrollHeight;
+  // Fereastra nu e in fata: marcam de unde incep mesajele noi
+  let startNew = false;
+  if (!isMine(m) && !appFocused() && !box.querySelector('.new-divider')) {
+    S.divider = { id: S.currentText, ts: S.lastRead[S.currentText] ?? 0 };
+    box.append(newDivider());
+    startNew = true;
+  }
+  box.append(messageNode(m, startNew ? null : prev));
+  if (nearBottom || isMine(m)) box.scrollTop = box.scrollHeight;
 }
 
 /* ---------- Apel: tile-uri video ---------- */
@@ -1987,8 +2144,17 @@ async function openSettings() {
     ec: h('input', { type: 'checkbox', checked: st.echoCancellation }),
     turnUrl: h('input', { value: st.turnUrl, placeholder: 'turn:server.tau:3478' }),
     turnUser: h('input', { value: st.turnUser }),
-    turnPass: h('input', { type: 'password', value: st.turnPass })
+    turnPass: h('input', { type: 'password', value: st.turnPass }),
+    notify: h(
+      'select',
+      {},
+      h('option', { value: 'all' }, 'Toate mesajele'),
+      h('option', { value: 'mentions' }, 'Doar mesaje private și mențiuni (@nume)'),
+      h('option', { value: 'off' }, 'Oprite')
+    ),
+    notifySound: h('input', { type: 'checkbox', checked: st.notifySound !== false })
   };
+  f.notify.value = st.notify || 'all';
 
   // Test microfon: indicator de nivel + "Asculta-te" (iti auzi microfonul in casti).
   // Folosim aceleasi setari (suprimare zgomot / anulare ecou) ca in apel,
@@ -2085,9 +2251,13 @@ async function openSettings() {
       echoCancellation: f.ec.checked,
       turnUrl: f.turnUrl.value.trim(),
       turnUser: f.turnUser.value.trim(),
-      turnPass: f.turnPass.value
+      turnPass: f.turnPass.value,
+      notify: f.notify.value,
+      notifySound: f.notifySound.checked
     });
     saveSettings();
+    if (st.notify !== 'off') askNotifyPermission();
+    updateUnreadUI();
     close();
     if (accountChanged) {
       disconnect();
@@ -2123,6 +2293,9 @@ async function openSettings() {
       h('label', {}, 'Cameră', f.cam),
       h('label', { class: 'check' }, f.ns, 'Suprimare zgomot'),
       h('label', { class: 'check' }, f.ec, 'Anulare ecou'),
+      h('div', { class: 'section-title' }, 'Notificări'),
+      h('label', {}, 'Notificări pe desktop', f.notify),
+      h('label', { class: 'check' }, f.notifySound, 'Sunet la mesaje noi'),
       h('div', { class: 'section-title' }, 'Rețea (avansat)'),
       h('div', { class: 'hint' }, 'Dacă apelurile nu se conectează între rețele diferite, adaugă un server TURN (ex. coturn).'),
       h('label', {}, 'TURN URL', f.turnUrl),
@@ -2186,6 +2359,7 @@ $('#login-form').addEventListener('submit', (e) => {
   $('#login-btn').disabled = true;
   $('#login-btn').textContent = 'Se conectează…';
   ctx();
+  if (S.settings.notify !== 'off') askNotifyPermission();
   disconnect();
   connect();
 });

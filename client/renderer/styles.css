@@ -179,6 +179,16 @@ input:focus, select:focus { box-shadow: 0 0 0 2px var(--accent); }
 .attach-btn svg { width: 22px; height: 22px; }
 .chat-view { position: relative; }
 
+/* ---------- Necitite / mentiuni ---------- */
+.channel .badge { background: #f23f43; color: #fff; font-size: 11px; font-weight: 700; min-width: 16px; height: 16px; padding: 0 5px;
+  border-radius: 8px; display: grid; place-items: center; flex-shrink: 0; }
+.new-divider { display: flex; align-items: center; margin: 12px 16px 4px; color: #f23f43; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.new-divider::before { content: ''; flex: 1; height: 1px; background: #f23f43; }
+.new-divider span { padding-left: 6px; }
+.mention { background: rgba(88, 101, 242, .3); color: #c9cdfb; border-radius: 3px; padding: 0 2px; font-weight: 500; }
+.msg.mention-me { background: rgba(250, 166, 26, .08); box-shadow: inset 2px 0 0 #f0b232; }
+.msg.mention-me:hover { background: rgba(250, 166, 26, .12); }
+
 /* ---------- Actualizari ---------- */
 .update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 .update-bar { position: fixed; right: 16px; bottom: 16px; z-index: 55; background: var(--bg-panel); border: 1px solid #1e1f22; border-radius: 10px;
