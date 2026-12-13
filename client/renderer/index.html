@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ws: wss:;" />
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ws: wss: http: https:;" />
   <title>Coms</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -84,9 +84,15 @@
 
       <section id="chat-view" class="chat-view">
         <div id="messages" class="messages"></div>
+        <div id="uploads" class="uploads"></div>
         <form id="composer" class="composer" autocomplete="off">
-          <input id="msg-input" maxlength="4000" placeholder="Trimite un mesaj" />
+          <div class="composer-box">
+            <button type="button" id="btn-attach" class="attach-btn" title="Trimite un fișier"></button>
+            <input id="msg-input" maxlength="4000" placeholder="Trimite un mesaj" />
+          </div>
+          <input type="file" id="file-input" multiple hidden />
         </form>
+        <div id="drop-overlay" class="drop-overlay hidden"><div>Lasă fișierele aici ca să le trimiți</div></div>
       </section>
 
       <section id="call-view" class="call-view hidden">

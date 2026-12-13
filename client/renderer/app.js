@@ -39,7 +39,10 @@ const P = {
   speaker: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
   users: 'M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4zm8 0c-.3 0-.7 0-1.1.1A4.2 4.2 0 0 1 17 17v2h7v-2c0-2.7-5.3-4-8-4z',
   fullscreen: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
-  chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z'
+  chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z',
+  plus: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 9h4v2h-4v4h-2v-4H7v-2h4V7h2v4z',
+  download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z'
 };
 function icon(name, opts = {}) {
   let inner;
@@ -283,6 +286,8 @@ function onMessage(msg) {
       S.welcomed = true;
       S.connected = true;
       S.me = msg.id;
+      S.fileToken = msg.fileToken || null;
+      S.maxFileMB = msg.maxFileMB || 0;
       S.serverName = msg.serverName || 'Coms';
       S.textChannels = msg.textChannels;
       S.voiceChannels = msg.voiceChannels;
@@ -1094,11 +1099,150 @@ function setView(view) {
   renderCall();
 }
 
+/* ---------- Fisiere ---------- */
+function httpBase() {
+  return normalizeUrl(S.settings.server)
+    .replace(/^ws/i, 'http')
+    .replace(/\/+$/, '');
+}
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+const blobCache = new Map(); // file id -> Promise<objectURL>
+function fileBlobUrl(file) {
+  if (!blobCache.has(file.id)) {
+    const p = fetch(`${httpBase()}/files/${file.id}`, { headers: { 'X-Coms-Token': S.fileToken || '' } }).then(async (r) => {
+      if (!r.ok) throw new Error(r.status === 404 ? 'Fișierul nu mai există pe server.' : 'Nu am putut descărca fișierul.');
+      return URL.createObjectURL(await r.blob());
+    });
+    p.catch(() => blobCache.delete(file.id));
+    blobCache.set(file.id, p);
+  }
+  return blobCache.get(file.id);
+}
+async function downloadFile(file) {
+  try {
+    toast(`Se descarcă ${file.name}…`);
+    const url = await fileBlobUrl(file);
+    const a = h('a', { href: url, download: file.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+function openLightbox(file, url) {
+  const box = h(
+    'div',
+    { class: 'lightbox', onclick: () => box.remove() },
+    h('img', { src: url, alt: file.name }),
+    h(
+      'div',
+      { class: 'lb-actions' },
+      h('button', { class: 'btn primary', onclick: (e) => (e.stopPropagation(), downloadFile(file)) }, 'Descarcă')
+    )
+  );
+  document.body.append(box);
+}
+function attachmentNode(file) {
+  if (file.type && file.type.startsWith('image/')) {
+    const img = h('img', { class: 'file-img loading', alt: file.name, title: `${file.name} · ${fmtSize(file.size)}` });
+    fileBlobUrl(file)
+      .then((url) => {
+        img.src = url;
+        img.classList.remove('loading');
+        img.onclick = () => openLightbox(file, url);
+        img.onload = () => {
+          const box = $('#messages');
+          if (box.scrollHeight - box.scrollTop - box.clientHeight < img.height + 140) box.scrollTop = box.scrollHeight;
+        };
+      })
+      .catch(() => img.replaceWith(fileCard(file)));
+    return img;
+  }
+  return fileCard(file);
+}
+function fileCard(file) {
+  return h(
+    'div',
+    { class: 'file-card' },
+    h('div', { class: 'file-icon', html: icon('file') }),
+    h(
+      'div',
+      { class: 'file-info' },
+      h('div', { class: 'file-name', title: file.name, onclick: () => downloadFile(file) }, file.name),
+      h('div', { class: 'file-size' }, fmtSize(file.size))
+    ),
+    h('button', { class: 'icon-btn', title: 'Descarcă', html: icon('download'), onclick: () => downloadFile(file) })
+  );
+}
+function messageContent(m) {
+  return [m.text ? h('div', { class: 'msg-text', html: formatText(m.text) }) : null, m.file ? attachmentNode(m.file) : null];
+}
+
+function uploadFiles(files) {
+  if (!S.currentText || !S.fileToken) return toast('Serverul nu acceptă fișiere (actualizează serverul).', 'error');
+  for (const f of files) {
+    if (S.maxFileMB && f.size > S.maxFileMB * 1024 * 1024) {
+      toast(`${f.name} e prea mare (maxim ${S.maxFileMB} MB).`, 'error');
+      continue;
+    }
+    if (!f.size) {
+      toast(`${f.name} e gol sau e un folder.`, 'error');
+      continue;
+    }
+    uploadOne(f, S.currentText);
+  }
+}
+function uploadOne(file, channel) {
+  const bar = h('div');
+  const status = h('span', { class: 'muted' }, '0%');
+  const xhr = new XMLHttpRequest();
+  const cancel = h('button', { type: 'button', onclick: () => xhr.abort() }, 'Anulează');
+  const row = h(
+    'div',
+    { class: 'upload-row' },
+    h('div', { class: 'top' }, h('span', { class: 'name' }, `Se trimite ${file.name} · ${fmtSize(file.size)}`), h('span', {}, status, ' ', cancel)),
+    h('div', { class: 'bar' }, bar)
+  );
+  $('#uploads').append(row);
+  const qs = new URLSearchParams({ channel, name: file.name, type: file.type || '' });
+  xhr.open('POST', `${httpBase()}/upload?${qs}`);
+  xhr.setRequestHeader('X-Coms-Token', S.fileToken);
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    const pct = Math.round((e.loaded / e.total) * 100);
+    bar.style.width = pct + '%';
+    status.textContent = pct + '%';
+  };
+  const fail = (text) => {
+    row.classList.add('error');
+    status.textContent = text;
+    cancel.textContent = 'Închide';
+    cancel.onclick = () => row.remove();
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) return row.remove();
+    let err = 'Eroare la trimitere.';
+    try {
+      err = JSON.parse(xhr.responseText).error || err;
+    } catch {}
+    fail(err);
+  };
+  xhr.onerror = () => fail('Conexiunea a căzut.');
+  xhr.onabort = () => row.remove();
+  xhr.send(file);
+}
+
 function messageNode(m, prev) {
   const grouped = prev && prev.authorId === m.authorId && prev.author === m.author && m.ts - prev.ts < 5 * 60 * 1000;
   const user = { id: m.authorId, name: m.author, color: m.color };
   if (grouped) {
-    return h('div', { class: 'msg' }, h('div', { class: 'msg-gutter msg-time-hover' }, fmtShort(m.ts)), h('div', { class: 'msg-body' }, h('div', { class: 'msg-text', html: formatText(m.text) })));
+    return h('div', { class: 'msg' }, h('div', { class: 'msg-gutter msg-time-hover' }, fmtShort(m.ts)), h('div', { class: 'msg-body' }, messageContent(m)));
   }
   return h(
     'div',
@@ -1108,7 +1252,7 @@ function messageNode(m, prev) {
       'div',
       { class: 'msg-body' },
       h('div', { class: 'msg-meta' }, h('span', { class: 'msg-author', style: { color: m.color } }, m.author), h('span', { class: 'msg-time' }, fmtTime(m.ts))),
-      h('div', { class: 'msg-text', html: formatText(m.text) })
+      messageContent(m)
     )
   );
 }
@@ -1756,6 +1900,49 @@ $('#composer').addEventListener('submit', (e) => {
   send({ t: 'chat', channel: S.currentText, text });
   input.value = '';
 });
+
+// Fisiere: buton, lipire (Ctrl+V) si tragere in fereastra
+$('#btn-attach').innerHTML = icon('plus');
+$('#btn-attach').addEventListener('click', () => $('#file-input').click());
+$('#file-input').addEventListener('change', (e) => {
+  uploadFiles([...e.target.files]);
+  e.target.value = '';
+});
+$('#msg-input').addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) {
+    e.preventDefault();
+    uploadFiles(files);
+  }
+});
+{
+  const view = $('#chat-view');
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  view.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth++;
+    $('#drop-overlay').classList.remove('hidden');
+  });
+  view.addEventListener('dragover', (e) => hasFiles(e) && e.preventDefault());
+  view.addEventListener('dragleave', () => {
+    if (--depth <= 0) {
+      depth = 0;
+      $('#drop-overlay').classList.add('hidden');
+    }
+  });
+  view.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    $('#drop-overlay').classList.add('hidden');
+    uploadFiles([...e.dataTransfer.files]);
+  });
+  // Fisierele scapate in afara zonei de chat nu trebuie sa deschida o pagina noua
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+}
 
 $('#btn-mute').addEventListener('click', toggleMute);
 $('#btn-deafen').addEventListener('click', toggleDeafen);

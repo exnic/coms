@@ -1,4 +1,5 @@
 node_modules/
 client/dist/
 server/data.json
+server/uploads/
 server/config.json

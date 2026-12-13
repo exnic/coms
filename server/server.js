@@ -26,7 +26,9 @@ const DEFAULT_CONFIG = {
     { id: 'gaming', name: 'Gaming' },
     { id: 'meeting', name: 'Meeting' }
   ],
-  historyLimit: 300
+  historyLimit: 300,
+  maxFileMB: 100,
+  maxStorageMB: 5000
 };
 
 if (!fs.existsSync(CONFIG_PATH)) {
@@ -119,6 +121,130 @@ function joinRoom(client, roomId) {
   for (const pid of peers) send(clients.get(pid), { t: 'peer-joined', id: client.id, room: roomId });
 }
 
+// ---------- Mesaje si fisiere ----------
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const FILE_ID_RE = /^[a-f0-9]{24}$/;
+const filePathOf = (id) => path.join(UPLOAD_DIR, id + '.bin');
+/** token de fisiere -> client (valabil cat timp clientul e conectat) */
+const fileTokens = new Map();
+
+function postMessage(client, channel, extra) {
+  const m = { id: shortId(), authorId: client.id, author: client.name, color: client.color, text: '', ts: Date.now(), ...extra };
+  const list = history[channel];
+  list.push(m);
+  if (list.length > config.historyLimit) {
+    // Fisierele din mesajele vechi, scoase din istoric, se sterg de pe disc
+    for (const old of list.splice(0, list.length - config.historyLimit)) {
+      if (old.file) fs.unlink(filePathOf(old.file.id), () => {});
+    }
+  }
+  scheduleSave();
+  broadcast({ t: 'chat', channel, msg: m });
+}
+
+function storageUsed() {
+  let total = 0;
+  for (const f of fs.readdirSync(UPLOAD_DIR)) {
+    try {
+      total += fs.statSync(path.join(UPLOAD_DIR, f)).size;
+    } catch {}
+  }
+  return total;
+}
+
+function cleanFileName(name) {
+  const n = String(name || '')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+    .replace(/^[.\s]+/, '')
+    .trim()
+    .slice(0, 180);
+  return n || 'fisier';
+}
+
+// Tipuri afisate direct in chat; orice altceva se descarca doar ca fisier
+const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(obj));
+}
+
+function handleUpload(req, res, client) {
+  const q = new URL(req.url, 'http://x').searchParams;
+  const channel = q.get('channel');
+  if (!textIds.has(channel)) return sendJson(res, 400, { error: 'Canal invalid.' });
+  const maxBytes = Number(config.maxFileMB) * 1024 * 1024;
+  const declared = Number(req.headers['content-length'] || 0);
+  if (!declared) return sendJson(res, 411, { error: 'Fisier gol.' });
+  if (declared > maxBytes) return sendJson(res, 413, { error: `Fișierul e prea mare (maxim ${config.maxFileMB} MB).` });
+  if (storageUsed() + declared > Number(config.maxStorageMB) * 1024 * 1024) {
+    return sendJson(res, 507, { error: 'Serverul nu mai are spațiu pentru fișiere.' });
+  }
+  if ((client.uploads || 0) >= 3) return sendJson(res, 429, { error: 'Prea multe încărcări în același timp.' });
+  client.uploads = (client.uploads || 0) + 1;
+
+  const id = crypto.randomBytes(12).toString('hex');
+  const tmp = filePathOf(id) + '.part';
+  const out = fs.createWriteStream(tmp);
+  let size = 0;
+  let failed = false;
+  const fail = (status, error) => {
+    if (failed) return;
+    failed = true;
+    out.destroy();
+    fs.unlink(tmp, () => {});
+    if (!res.headersSent) sendJson(res, status, { error });
+    req.destroy();
+  };
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size > maxBytes) fail(413, `Fișierul e prea mare (maxim ${config.maxFileMB} MB).`);
+  });
+  req.on('aborted', () => fail(400, 'Încărcare întreruptă.'));
+  req.on('close', () => (client.uploads = Math.max(0, (client.uploads || 1) - 1)));
+  req.pipe(out);
+  out.on('error', () => fail(500, 'Eroare la salvare.'));
+  out.on('finish', () => {
+    if (failed) return;
+    fs.rename(tmp, filePathOf(id), (err) => {
+      if (err) return fail(500, 'Eroare la salvare.');
+      const type = String(q.get('type') || '').toLowerCase();
+      const file = { id, name: cleanFileName(q.get('name')), size, type: INLINE_TYPES.has(type) ? type : '' };
+      const text = String(q.get('text') || '').slice(0, 4000).trim();
+      console.log(`[coms] ${client.name} a trimis ${file.name} (${Math.round(size / 1024)} KB)`);
+      postMessage(client, channel, { text, file });
+      sendJson(res, 200, { ok: true, id });
+    });
+  });
+}
+
+function handleDownload(req, res, id) {
+  const p = filePathOf(id);
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    res.writeHead(404);
+    return res.end('Not found');
+  }
+  // Cautam numele si tipul in istoric
+  let meta = null;
+  for (const list of Object.values(history)) {
+    meta = list.find((m) => m.file?.id === id)?.file;
+    if (meta) break;
+  }
+  const name = meta?.name || 'fisier';
+  res.writeHead(200, {
+    'Content-Type': meta?.type && INLINE_TYPES.has(meta.type) ? meta.type : 'application/octet-stream',
+    'Content-Length': st.size,
+    'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, max-age=86400'
+  });
+  fs.createReadStream(p).pipe(res);
+}
+
 // ---------- Handler mesaje ----------
 function handle(client, msg) {
   switch (msg.t) {
@@ -126,12 +252,7 @@ function handle(client, msg) {
       if (!textIds.has(msg.channel)) return;
       const text = String(msg.text || '').slice(0, 4000).trim();
       if (!text) return;
-      const m = { id: shortId(), authorId: client.id, author: client.name, color: client.color, text, ts: Date.now() };
-      const list = history[msg.channel];
-      list.push(m);
-      if (list.length > config.historyLimit) list.splice(0, list.length - config.historyLimit);
-      scheduleSave();
-      broadcast({ t: 'chat', channel: msg.channel, msg: m });
+      postMessage(client, msg.channel, { text });
       break;
     }
     case 'join': {
@@ -225,6 +346,24 @@ const MIME = {
   '.wav': 'audio/wav'
 };
 const httpServer = http.createServer((req, res) => {
+  // Fisiere: autentificare cu tokenul primit la conectare (header, nu cookie),
+  // deci CORS deschis e sigur (aplicatia desktop are alta origine decat serverul).
+  if (req.url.startsWith('/upload') || req.url.startsWith('/files/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'X-Coms-Token, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
+    const client = fileTokens.get(String(req.headers['x-coms-token'] || ''));
+    if (!client) return sendJson(res, 401, { error: 'Neautentificat.' });
+    if (req.method === 'POST' && req.url.startsWith('/upload?')) return handleUpload(req, res, client);
+    const id = req.url.slice('/files/'.length).split('?')[0];
+    if (req.method === 'GET' && FILE_ID_RE.test(id)) return handleDownload(req, res, id);
+    return sendJson(res, 404, { error: 'Not found' });
+  }
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, users: clients.size }));
@@ -262,6 +401,21 @@ const connsPerIp = new Map();
 /** ip -> { fails, blockedUntil } */
 const authFails = new Map();
 
+// Adresa reala a clientului. In spatele proxy-ului local (Tailscale Funnel/Serve)
+// toate conexiunile vin de la 127.0.0.1, asa ca folosim adresa trimisa de proxy.
+// Header-ul e crezut DOAR cand conexiunea vine chiar de pe acest calculator.
+function clientIp(req) {
+  const direct = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+  if (direct === '127.0.0.1' || direct === '::1') {
+    const fwd = String(req.headers['x-forwarded-for'] || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (fwd.length) return fwd[fwd.length - 1];
+  }
+  return direct;
+}
+
 function passwordMatches(given) {
   // Comparatie in timp constant (nu dezvaluie cat din parola e corect)
   const a = crypto.createHash('sha256').update(String(given ?? '')).digest();
@@ -289,7 +443,7 @@ setInterval(() => {
 
 wss.on('connection', (ws, req) => {
   let client = null;
-  const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+  const ip = clientIp(req);
 
   // Limite de conexiuni
   const ipConns = (connsPerIp.get(ip) || 0) + 1;
@@ -354,11 +508,15 @@ wss.on('connection', (ws, req) => {
         media: { muted: false, deafened: false, camera: false, screen: false },
         alive: true
       };
+      client.fileToken = crypto.randomBytes(24).toString('hex');
+      fileTokens.set(client.fileToken, client);
       clients.set(client.id, client);
       console.log(`[coms] + ${name} (${ip})`);
       send(client, {
         t: 'welcome',
         id: client.id,
+        fileToken: client.fileToken,
+        maxFileMB: Number(config.maxFileMB),
         serverName: config.serverName,
         textChannels: config.textChannels,
         voiceChannels: config.voiceChannels,
@@ -382,6 +540,7 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     if (!client) return;
     console.log(`[coms] - ${client.name}`);
+    fileTokens.delete(client.fileToken);
     leaveRoom(client);
     clients.delete(client.id);
     broadcastPresence();
