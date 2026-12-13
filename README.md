@@ -57,6 +57,10 @@ Pentru utilizator sunt două variante, ambele doar cu click:
   La prima pornire se adaugă singur în meniul de aplicații, cu iconiță.
 - **`coms_1.0.0_amd64.deb`** (Ubuntu/Debian/Mint): dublu-click → se deschide App Center / Software Manager → *Install*.
   Dependențele se instalează automat.
+- **`Coms-…-x86_64.flatpak`** (**Bazzite**, SteamOS, Fedora Silverblue/Kinoite și alte sisteme „imutabile”,
+  dar merge pe orice Linux cu Flatpak): dublu-click → se deschide **Discover** (sau GNOME Software) → *Install*.
+  Baza de care are nevoie (Electron BaseApp) se descarcă automat de pe Flathub.
+  Pe aceste sisteme `.deb` nu merge deloc.
 
 **De unde iei fișierele:** pachetele Linux nu se pot construi pe Windows. Varianta fără terminal:
 pune proiectul pe GitHub, iar `.github/workflows/build.yml` le construiește automat pe serverele GitHub
