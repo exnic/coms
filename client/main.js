@@ -51,6 +51,72 @@ function integrateAppImage() {
 let win = null;
 let shareRequest = { id: null, audio: false };
 
+// ---------- Actualizari automate (din release-urile GitHub) ----------
+// Merge doar in varianta instalata pe Windows (nu in cea portabila) si in AppImage.
+// Pachetele .deb / Flatpak se actualizeaza manual (sau prin managerul de pachete).
+let updater = null;
+let updateReady = null;
+let updateBusy = false;
+let lastCheck = 0;
+function updatesSupported() {
+  if (!app.isPackaged) return false;
+  if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_DIR;
+  if (process.platform === 'linux') return !!process.env.APPIMAGE;
+  return false;
+}
+function getUpdater() {
+  if (updater || !updatesSupported()) return updater;
+  try {
+    ({ autoUpdater: updater } = require('electron-updater'));
+  } catch (e) {
+    console.warn('electron-updater lipseste:', e.message);
+    return null;
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.allowPrerelease = false;
+  updater.allowDowngrade = false;
+  // Doar pentru teste locale: alta sursa de actualizari decat GitHub
+  if (process.env.COMS_UPDATE_URL) updater.setFeedURL({ provider: 'generic', url: process.env.COMS_UPDATE_URL });
+  const tell = (msg) => win && !win.isDestroyed() && win.webContents.send('update-status', msg);
+  updater.on('checking-for-update', () => console.log('[update] verific'));
+  updater.on('update-not-available', (i) => console.log('[update] ultima versiune', i?.version));
+  updater.on('update-available', (i) => {
+    console.log('[update] disponibila', i.version);
+    tell({ state: 'downloading', version: i.version });
+  });
+  updater.on('download-progress', (p) => tell({ state: 'progress', percent: Math.round(p.percent) }));
+  updater.on('update-downloaded', (i) => {
+    console.log('[update] descarcata', i.version);
+    updateReady = i.version;
+    tell({ state: 'ready', version: i.version });
+  });
+  updater.on('error', (err) => {
+    console.warn('actualizare:', err?.message);
+    tell({ state: 'error' });
+  });
+  return updater;
+}
+async function checkForUpdate(manual = false) {
+  const base = { supported: updatesSupported(), current: app.getVersion() };
+  const u = getUpdater();
+  if (!u) return base;
+  if (updateReady) return { ...base, ready: updateReady };
+  if (updateBusy || (!manual && Date.now() - lastCheck < 10 * 60 * 1000)) return base;
+  updateBusy = true;
+  lastCheck = Date.now();
+  try {
+    const r = await u.checkForUpdates();
+    const latest = r?.updateInfo?.version;
+    return { ...base, latest, available: !!r?.isUpdateAvailable };
+  } catch (e) {
+    console.warn('verificare actualizare:', e.message);
+    return { ...base, error: true };
+  } finally {
+    updateBusy = false;
+  }
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -150,7 +216,18 @@ app.whenReady().then(() => {
     if (win && !win.isFocused()) win.flashFrame(true);
   });
 
+  ipcMain.handle('check-update', (_e, manual) => checkForUpdate(!!manual));
+  ipcMain.handle('install-update', () => {
+    if (!updateReady) return false;
+    setImmediate(() => getUpdater()?.quitAndInstall(false, true));
+    return true;
+  });
+
   createWindow();
+
+  // Cautam actualizari la pornire si apoi la fiecare 4 ore
+  setTimeout(() => checkForUpdate(), 15 * 1000);
+  setInterval(() => checkForUpdate(), 4 * 60 * 60 * 1000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

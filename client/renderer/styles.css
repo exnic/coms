@@ -179,6 +179,12 @@ input:focus, select:focus { box-shadow: 0 0 0 2px var(--accent); }
 .attach-btn svg { width: 22px; height: 22px; }
 .chat-view { position: relative; }
 
+/* ---------- Actualizari ---------- */
+.update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
+.update-bar { position: fixed; right: 16px; bottom: 16px; z-index: 55; background: var(--bg-panel); border: 1px solid #1e1f22; border-radius: 10px;
+  padding: 12px 14px; display: flex; align-items: center; gap: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: 520px; animation: fade .15s; }
+.update-bar .hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
 /* ---------- Fisiere ---------- */
 .uploads { padding: 0 16px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .uploads:not(:empty) { padding-bottom: 8px; }

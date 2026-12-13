@@ -1916,6 +1916,53 @@ function closeIncoming() {
 }
 
 /* ---------- Setari ---------- */
+/* ============================================================
+ * Actualizari automate (doar in aplicatia desktop)
+ * ============================================================ */
+const UPD = { state: null, version: null, percent: 0, bar: null };
+function updateSection() {
+  const status = h('span', { class: 'hint' }, 'Se verifică…');
+  const btn = h('button', { class: 'btn ghost', type: 'button' }, 'Caută actualizări');
+  const box = h('div', { class: 'update-row' }, h('div', {}, h('b', {}, 'Versiune: '), h('span', { id: 'app-version' }, '…'), ' ', status), btn);
+  const show = (r) => {
+    $('#app-version', box).textContent = r.current || '?';
+    if (!r.supported) status.textContent = '— actualizările automate merg doar în varianta instalată (Windows) și AppImage.';
+    else if (UPD.state === 'ready' || r.ready) status.textContent = `— versiunea ${UPD.version || r.ready} e descărcată, se instalează la repornire.`;
+    else if (UPD.state === 'downloading' || UPD.state === 'progress') status.textContent = `— se descarcă ${UPD.version || ''}… ${UPD.percent || 0}%`;
+    else if (r.error) status.textContent = '— nu am putut verifica (fără internet?).';
+    else if (r.available === false || (r.latest && r.latest === r.current)) status.textContent = '— ai ultima versiune.';
+    else status.textContent = '';
+  };
+  const run = async (manual) => {
+    btn.disabled = true;
+    status.textContent = '— se verifică…';
+    show(await window.coms.checkUpdate(manual));
+    btn.disabled = false;
+  };
+  btn.addEventListener('click', () => run(true));
+  window.coms.checkUpdate(false).then(show);
+  return h('div', {}, h('div', { class: 'section-title' }, 'Aplicație'), box);
+}
+function showUpdateBar() {
+  UPD.bar?.remove();
+  UPD.bar = h(
+    'div',
+    { class: 'update-bar' },
+    h('div', {}, h('b', {}, `Versiunea ${UPD.version} e gata.`), h('div', { class: 'hint' }, S.room ? 'Repornește după apel — se instalează în câteva secunde.' : 'Se instalează în câteva secunde.')),
+    h('button', { class: 'btn ghost', onclick: () => UPD.bar.remove() }, 'Mai târziu'),
+    h('button', { class: 'btn primary', onclick: () => window.coms.installUpdate() }, 'Repornește acum')
+  );
+  document.body.append(UPD.bar);
+}
+if (isElectron && window.coms.onUpdate) {
+  window.coms.onUpdate((m) => {
+    if (m.version) UPD.version = m.version;
+    if (m.state === 'progress') UPD.percent = m.percent;
+    else UPD.state = m.state;
+    if (m.state === 'ready') showUpdateBar();
+  });
+}
+
 async function openSettings() {
   const st = S.settings;
   let devices = [];
@@ -2079,7 +2126,8 @@ async function openSettings() {
       h('div', { class: 'section-title' }, 'Rețea (avansat)'),
       h('div', { class: 'hint' }, 'Dacă apelurile nu se conectează între rețele diferite, adaugă un server TURN (ex. coturn).'),
       h('label', {}, 'TURN URL', f.turnUrl),
-      h('div', { class: 'opts-row' }, h('label', {}, 'Utilizator TURN', f.turnUser), h('label', {}, 'Parolă TURN', f.turnPass))
+      h('div', { class: 'opts-row' }, h('label', {}, 'Utilizator TURN', f.turnUser), h('label', {}, 'Parolă TURN', f.turnPass)),
+      isElectron && window.coms.checkUpdate ? updateSection() : null
     ),
     h(
       'div',

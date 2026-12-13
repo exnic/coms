@@ -6,5 +6,8 @@ contextBridge.exposeInMainWorld('coms', {
   platform: process.platform,
   getSources: () => ipcRenderer.invoke('get-sources'),
   setShareSource: (id, audio) => ipcRenderer.invoke('set-share-source', { id, audio }),
-  attention: () => ipcRenderer.send('attention')
+  attention: () => ipcRenderer.send('attention'),
+  checkUpdate: (manual) => ipcRenderer.invoke('check-update', !!manual),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  onUpdate: (cb) => ipcRenderer.on('update-status', (_e, msg) => cb(msg))
 });

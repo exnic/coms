@@ -52,4 +52,6 @@ jobs:
             client/dist/*.deb
             client/dist/*.flatpak
             client/dist/*.exe
+            client/dist/*.blockmap
+            client/dist/latest*.yml
           if-no-files-found: ignore

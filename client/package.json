@@ -1,7 +1,7 @@
 {
   "name": "coms",
   "productName": "Coms",
-  "version": "1.1.0-beta.1",
+  "version": "1.1.0-beta.2",
   "description": "Chat, apeluri vocale/video si screen share pentru grupuri mici",
   "homepage": "https://github.com/exnic/coms",
   "main": "main.js",
@@ -42,7 +42,19 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Coms-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Coms-Portable-${version}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "Coms-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "exnic",
+      "repo": "coms"
     },
     "linux": {
       "target": [
@@ -76,5 +88,8 @@
   "allowScripts": {
     "electron@39.8.10": true,
     "electron-winstaller@5.4.0": true
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
