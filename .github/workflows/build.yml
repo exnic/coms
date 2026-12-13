@@ -1,4 +1,4 @@
-# Construieste automat aplicatia pentru Linux (AppImage + .deb) si Windows (installer + portabil).
+# Construieste automat aplicatia pentru Linux (AppImage + .deb + Flatpak) si Windows (installer + portabil).
 # Pornire: tab-ul "Actions" pe GitHub -> "Build Coms" -> "Run workflow",
 # sau automat la fiecare tag v* (ex. v1.0.1). Fisierele apar la "Artifacts" in pagina rularii.
 name: Build Coms
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: --linux AppImage deb
+            target: --linux AppImage deb flatpak
             name: coms-linux
           - os: windows-latest
             target: --win nsis portable
@@ -29,6 +29,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # Flatpak (pentru Bazzite, SteamOS, Fedora Silverblue si alte sisteme "imutabile")
+      - name: Instaleaza flatpak-builder si baza Electron
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08 \
+            org.electronjs.Electron2.BaseApp//24.08
+
       - run: npm install --no-audit --no-fund
       - run: npx electron-builder ${{ matrix.target }} --publish never
       - uses: actions/upload-artifact@v4
@@ -37,5 +50,6 @@ jobs:
           path: |
             client/dist/*.AppImage
             client/dist/*.deb
+            client/dist/*.flatpak
             client/dist/*.exe
           if-no-files-found: ignore

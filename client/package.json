@@ -47,13 +47,30 @@
     "linux": {
       "target": [
         "AppImage",
-        "deb"
+        "deb",
+        "flatpak"
       ],
       "category": "Network",
       "executableName": "coms",
       "syncDesktopName": true,
       "icon": "build/icon.png",
       "maintainer": "Coms <coms@localhost>"
+    },
+    "flatpak": {
+      "runtime": "org.freedesktop.Platform",
+      "runtimeVersion": "24.08",
+      "sdk": "org.freedesktop.Sdk",
+      "base": "org.electronjs.Electron2.BaseApp",
+      "baseVersion": "24.08",
+      "finishArgs": [
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--share=ipc",
+        "--share=network",
+        "--device=all",
+        "--socket=pulseaudio",
+        "--talk-name=org.freedesktop.Notifications"
+      ]
     }
   },
   "allowScripts": {
