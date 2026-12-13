@@ -1,0 +1,62 @@
+{
+  "name": "coms",
+  "productName": "Coms",
+  "version": "1.0.0",
+  "description": "Chat, apeluri vocale/video si screen share pentru grupuri mici",
+  "main": "main.js",
+  "desktopName": "coms.desktop",
+  "private": true,
+  "author": {
+    "name": "Coms",
+    "email": "coms@localhost"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.coms.app",
+    "productName": "Coms",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Network",
+      "executableName": "coms",
+      "syncDesktopName": true,
+      "icon": "build/icon.png",
+      "maintainer": "Coms <coms@localhost>"
+    }
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

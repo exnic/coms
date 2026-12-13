@@ -1,0 +1,13 @@
+{
+  "name": "coms-server",
+  "version": "1.0.0",
+  "description": "Server de semnalizare si chat pentru Coms",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

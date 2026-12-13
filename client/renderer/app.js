@@ -1,0 +1,1759 @@
+// Coms – logica clientului (UI, chat, WebRTC)
+'use strict';
+
+/* ============================================================
+ * Utilitare
+ * ============================================================ */
+const $ = (sel, root = document) => root.querySelector(sel);
+
+function h(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'html') node.innerHTML = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const SLASH = '<line x1="3" y1="3" x2="21" y2="21" stroke="#f23f43" stroke-width="2.4" stroke-linecap="round"/>';
+const P = {
+  mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z',
+  headphones: 'M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h2a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9z',
+  gear: 'M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z',
+  phone: 'M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1L6.6 10.8z',
+  screen: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v11h16V5H4zm8 2 4 4h-3v3h-2v-3H8l4-4z',
+  camera: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z',
+  speaker: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
+  users: 'M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 2c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4zm8 0c-.3 0-.7 0-1.1.1A4.2 4.2 0 0 1 17 17v2h7v-2c0-2.7-5.3-4-8-4z',
+  fullscreen: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
+  chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z'
+};
+function icon(name, opts = {}) {
+  let inner;
+  if (name === 'hangup') inner = `<path transform="rotate(135 12 12)" d="${P.phone}"/>`;
+  else if (name === 'disconnect') inner = `<path transform="rotate(135 12 12)" d="${P.phone}"/>`;
+  else inner = `<path d="${P[name.replace(/-off$/, '')]}"/>`;
+  if (name.endsWith('-off') || opts.off) inner += SLASH;
+  return `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">${inner}</svg>`;
+}
+
+function initials(name) {
+  const parts = String(name || '?').trim().split(/\s+/);
+  return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase();
+}
+function avatar(user, size = 'md', withStatus = false) {
+  const a = h('div', { class: `avatar ${size}`, style: { background: user?.color || '#5865f2' }, dataset: { speakId: user?.id || '' } }, initials(user?.name));
+  if (withStatus) a.append(h('span', { class: 'status-dot' }));
+  return a;
+}
+
+function toast(text, type = '') {
+  const t = h('div', { class: `toast ${type}` }, text);
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), 4000);
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const hm = d.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return `Azi la ${hm}`;
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `Ieri la ${hm}`;
+  return `${d.toLocaleDateString('ro-RO')} ${hm}`;
+}
+function fmtShort(ts) {
+  return new Date(ts).toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatText(text) {
+  let s = escapeHtml(text);
+  const codes = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  s = s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
+  return s;
+}
+
+/* ============================================================
+ * Setari
+ * ============================================================ */
+const DEFAULT_SETTINGS = {
+  name: '',
+  server: location.protocol.startsWith('http') ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}` : 'ws://localhost:3000',
+  password: '',
+  micId: '',
+  speakerId: '',
+  camId: '',
+  noiseSuppression: true,
+  echoCancellation: true,
+  turnUrl: '',
+  turnUser: '',
+  turnPass: '',
+  volumes: {}
+};
+function loadSettings() {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('coms-settings') || '{}') };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+function saveSettings() {
+  localStorage.setItem('coms-settings', JSON.stringify(S.settings));
+}
+
+const QUALITIES = {
+  '720p30': { label: '720p · 30 FPS', w: 1280, h: 720, fps: 30, bitrate: 2_500_000 },
+  '1080p30': { label: '1080p · 30 FPS', w: 1920, h: 1080, fps: 30, bitrate: 4_500_000 },
+  '1080p60': { label: '1080p · 60 FPS', w: 1920, h: 1080, fps: 60, bitrate: 7_000_000 },
+  '1440p30': { label: '1440p · 30 FPS', w: 2560, h: 1440, fps: 30, bitrate: 8_000_000 }
+};
+
+/* ============================================================
+ * Stare
+ * ============================================================ */
+const S = {
+  settings: loadSettings(),
+  ws: null,
+  connected: false,
+  welcomed: false,
+  manualClose: false,
+  reconnectTimer: null,
+  me: null,
+  serverName: 'Coms',
+  textChannels: [],
+  voiceChannels: [],
+  history: {},
+  users: new Map(),
+  currentText: null,
+  view: 'chat',
+  unread: new Set(),
+  showMembers: true,
+
+  room: null,
+  peers: new Map(),
+  micStream: null,
+  camStream: null,
+  screenStream: null,
+  shareBitrate: 4_500_000,
+  muted: false,
+  deafened: false,
+  speaking: new Set(),
+  focusKey: null,
+
+  incoming: null, // {room, from, fromName, close, timer}
+  outgoing: new Map() // userId -> timer
+};
+
+const isElectron = !!window.coms?.isElectron;
+
+/* ============================================================
+ * Sunete (generate cu WebAudio, fara fisiere)
+ * ============================================================ */
+let audioCtx = null;
+function ctx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+function beep(freqs, dur = 0.09, vol = 0.12, type = 'sine') {
+  try {
+    const c = ctx();
+    let t = c.currentTime;
+    for (const f of freqs) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = type;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(c.destination);
+      o.start(t);
+      o.stop(t + dur + 0.02);
+      t += dur * 0.9;
+    }
+  } catch {}
+}
+const sounds = {
+  join: () => beep([523, 784], 0.12),
+  leave: () => beep([784, 523], 0.12),
+  mute: () => beep([440], 0.07, 0.08),
+  unmute: () => beep([660], 0.07, 0.08),
+  message: () => beep([880], 0.06, 0.05)
+};
+let ringTimer = null;
+function startRing(kind) {
+  stopRing();
+  const play = kind === 'incoming' ? () => beep([660, 880, 660, 880], 0.18, 0.15, 'triangle') : () => beep([440, 440], 0.4, 0.06);
+  play();
+  ringTimer = setInterval(play, kind === 'incoming' ? 2000 : 3000);
+}
+function stopRing() {
+  clearInterval(ringTimer);
+  ringTimer = null;
+}
+
+/* ============================================================
+ * Conexiune la server
+ * ============================================================ */
+function normalizeUrl(u) {
+  u = String(u || '').trim();
+  if (!/^wss?:\/\//i.test(u)) {
+    if (/^https:\/\//i.test(u)) u = 'wss://' + u.slice(8);
+    else if (/^http:\/\//i.test(u)) u = 'ws://' + u.slice(7);
+    else u = 'ws://' + u;
+  }
+  return u;
+}
+
+function send(msg) {
+  if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(msg));
+}
+
+function connect() {
+  clearTimeout(S.reconnectTimer);
+  S.manualClose = false;
+  let ws;
+  try {
+    ws = new WebSocket(normalizeUrl(S.settings.server));
+  } catch (e) {
+    loginError('Adresa serverului nu este validă.');
+    return;
+  }
+  S.ws = ws;
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ t: 'hello', name: S.settings.name, password: S.settings.password }));
+  };
+  ws.onmessage = (e) => {
+    let msg;
+    try {
+      msg = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    onMessage(msg);
+  };
+  ws.onclose = () => {
+    if (S.ws !== ws) return;
+    S.connected = false;
+    if (S.room) leaveCall(false);
+    closeIncoming();
+    if (S.manualClose) return;
+    if (!S.welcomed) {
+      loginError('Nu m-am putut conecta la server. Verifică adresa și dacă serverul rulează.');
+      showLogin();
+      return;
+    }
+    $('#conn-banner').classList.remove('hidden');
+    S.reconnectTimer = setTimeout(connect, 3000);
+  };
+}
+
+function disconnect() {
+  S.manualClose = true;
+  S.welcomed = false;
+  if (S.room) leaveCall();
+  try {
+    S.ws?.close();
+  } catch {}
+  S.ws = null;
+}
+
+function onMessage(msg) {
+  switch (msg.t) {
+    case 'welcome': {
+      S.welcomed = true;
+      S.connected = true;
+      S.me = msg.id;
+      S.serverName = msg.serverName || 'Coms';
+      S.textChannels = msg.textChannels;
+      S.voiceChannels = msg.voiceChannels;
+      S.history = msg.history || {};
+      S.users = new Map(msg.users.map((u) => [u.id, u]));
+      if (!S.currentText || !S.textChannels.find((c) => c.id === S.currentText)) S.currentText = S.textChannels[0]?.id;
+      $('#conn-banner').classList.add('hidden');
+      hideLogin();
+      renderAll();
+      sendMedia();
+      break;
+    }
+    case 'auth-failed':
+      S.manualClose = true;
+      S.welcomed = false;
+      loginError(msg.message || 'Autentificare eșuată.');
+      showLogin();
+      break;
+    case 'users': {
+      S.users = new Map(msg.users.map((u) => [u.id, u]));
+      renderSidebar();
+      renderMembers();
+      renderCall();
+      break;
+    }
+    case 'chat': {
+      const list = (S.history[msg.channel] = S.history[msg.channel] || []);
+      list.push(msg.msg);
+      if (msg.channel === S.currentText && S.view === 'chat') appendMessage(msg.msg, list[list.length - 2]);
+      else {
+        S.unread.add(msg.channel);
+        renderTextChannels();
+      }
+      if (msg.msg.authorId !== S.me && (document.hidden || msg.channel !== S.currentText)) sounds.message();
+      break;
+    }
+    case 'room-joined': {
+      if (S.room && S.room !== msg.room) closeAllPeers();
+      S.room = msg.room;
+      for (const id of msg.peers) getPeer(id); // noi initiem conexiunile catre cei deja prezenti
+      sounds.join();
+      setView('call');
+      sendMedia();
+      renderAll();
+      break;
+    }
+    case 'peer-joined': {
+      if (msg.room !== S.room) return;
+      sounds.join();
+      if (S.outgoing.has(msg.id)) {
+        clearTimeout(S.outgoing.get(msg.id));
+        S.outgoing.delete(msg.id);
+      }
+      updateRinging();
+      break;
+    }
+    case 'peer-left': {
+      if (msg.room !== S.room) return;
+      closePeer(msg.id);
+      sounds.leave();
+      renderCall();
+      break;
+    }
+    case 'signal':
+      queueSignal(msg.from, msg.data);
+      break;
+    case 'incoming':
+      showIncoming(msg);
+      break;
+    case 'calling': {
+      clearTimeout(S.outgoing.get(msg.to));
+      S.outgoing.set(
+        msg.to,
+        setTimeout(() => {
+          const u = S.users.get(msg.to);
+          send({ t: 'call-cancel', room: msg.room, to: msg.to });
+          S.outgoing.delete(msg.to);
+          toast(`${u?.name || 'Utilizatorul'} nu a răspuns.`);
+          if (S.outgoing.size === 0 && roomMembers().length <= 1) leaveCall();
+          updateRinging();
+        }, 35000)
+      );
+      updateRinging();
+      renderCall();
+      break;
+    }
+    case 'call-declined': {
+      const u = S.users.get(msg.by);
+      clearTimeout(S.outgoing.get(msg.by));
+      S.outgoing.delete(msg.by);
+      toast(`${u?.name || 'Utilizatorul'} a respins apelul.`);
+      if (S.outgoing.size === 0 && roomMembers().length <= 1) leaveCall();
+      updateRinging();
+      break;
+    }
+    case 'call-cancelled':
+      if (S.incoming && S.incoming.room === msg.room) {
+        closeIncoming();
+        const u = S.users.get(msg.by);
+        toast(`Apel ratat de la ${u?.name || 'cineva'}.`);
+      }
+      break;
+    case 'call-ended':
+      if (msg.room === S.room && S.outgoing.size === 0) {
+        toast('Apelul s-a încheiat.');
+        leaveCall();
+      }
+      break;
+    case 'error':
+      toast(msg.message || 'Eroare', 'error');
+      break;
+  }
+}
+
+/* ============================================================
+ * Helperi pentru utilizatori / camere
+ * ============================================================ */
+const me = () => S.users.get(S.me) || { id: S.me, name: S.settings.name, color: '#5865f2', media: {} };
+function roomMembers(room = S.room) {
+  if (!room) return [];
+  const list = [...S.users.values()].filter((u) => u.room === room);
+  if (room === S.room && !list.find((u) => u.id === S.me)) list.unshift(me());
+  return list;
+}
+function roomName(room) {
+  if (!room) return '';
+  const vc = S.voiceChannels.find((c) => c.id === room);
+  if (vc) return vc.name;
+  const others = roomMembers(room).filter((u) => u.id !== S.me).map((u) => u.name);
+  const pending = [...S.outgoing.keys()].map((id) => S.users.get(id)?.name).filter(Boolean);
+  const names = [...new Set([...others, ...pending])];
+  return names.length ? `Apel privat cu ${names.join(', ')}` : 'Apel privat';
+}
+
+/* ============================================================
+ * Media locala
+ * ============================================================ */
+async function ensureMic() {
+  if (S.micStream) return true;
+  try {
+    S.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: S.settings.micId ? { exact: S.settings.micId } : undefined,
+        echoCancellation: S.settings.echoCancellation,
+        noiseSuppression: S.settings.noiseSuppression,
+        autoGainControl: true
+      },
+      video: false
+    });
+  } catch (e) {
+    try {
+      // Dispozitivul salvat poate sa nu mai existe; incercam cel implicit
+      S.micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (e2) {
+      console.warn('mic error', e2);
+      toast('Nu am acces la microfon. Intri în apel fără microfon.', 'error');
+      S.micStream = null;
+      return false;
+    }
+  }
+  applyMicState();
+  watchSpeaking(S.me, S.micStream);
+  return true;
+}
+
+function applyMicState() {
+  const enabled = !S.muted && !S.deafened;
+  S.micStream?.getAudioTracks().forEach((t) => (t.enabled = enabled));
+}
+
+function stopLocalMedia() {
+  S.micStream?.getTracks().forEach((t) => t.stop());
+  S.micStream = null;
+  S.camStream?.getTracks().forEach((t) => t.stop());
+  S.camStream = null;
+  S.screenStream?.getTracks().forEach((t) => t.stop());
+  S.screenStream = null;
+  unwatchSpeaking(S.me);
+}
+
+function sendMedia() {
+  send({
+    t: 'media',
+    media: {
+      muted: S.muted || !S.micStream,
+      deafened: S.deafened,
+      camera: !!S.camStream,
+      screen: !!S.screenStream,
+      cameraStreamId: S.camStream?.id || null,
+      screenStreamId: S.screenStream?.id || null
+    }
+  });
+}
+
+function toggleMute() {
+  if (S.deafened) {
+    S.deafened = false;
+    S.muted = false;
+  } else S.muted = !S.muted;
+  applyMicState();
+  applyDeafen();
+  (S.muted ? sounds.mute : sounds.unmute)();
+  sendMedia();
+  renderControls();
+}
+function toggleDeafen() {
+  S.deafened = !S.deafened;
+  applyMicState();
+  applyDeafen();
+  (S.deafened ? sounds.mute : sounds.unmute)();
+  sendMedia();
+  renderControls();
+}
+function applyDeafen() {
+  for (const p of S.peers.values()) for (const a of p.audioEls.values()) a.muted = S.deafened;
+}
+
+async function toggleCamera() {
+  if (!S.room) return;
+  if (S.camStream) {
+    const old = S.camStream;
+    S.camStream = null;
+    sendMedia();
+    for (const p of S.peers.values()) {
+      for (const s of p.senders.cam) safe(() => p.pc.removeTrack(s));
+      p.senders.cam = [];
+    }
+    old.getTracks().forEach((t) => t.stop());
+  } else {
+    try {
+      S.camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: S.settings.camId ? { exact: S.settings.camId } : undefined,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 }
+        },
+        audio: false
+      });
+    } catch (e) {
+      console.warn(e);
+      toast('Nu am putut porni camera.', 'error');
+      return;
+    }
+    sendMedia();
+    for (const p of S.peers.values()) addCamTracks(p);
+  }
+  renderCall();
+  renderControls();
+}
+
+function openScreenShare() {
+  if (!S.room) return;
+  if (S.screenStream) return stopScreenShare();
+  openScreenPicker();
+}
+
+async function startScreenShare({ sourceId, audio, quality }) {
+  const q = QUALITIES[quality] || QUALITIES['1080p30'];
+  let stream;
+  try {
+    if (isElectron) await window.coms.setShareSource(sourceId, audio);
+    const constraints = {
+      video: { width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps, max: q.fps } },
+      audio: !!audio
+    };
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+    } catch (e) {
+      if (e.name === 'NotAllowedError' || e.name === 'AbortError') throw e;
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: !!audio });
+    }
+  } catch (e) {
+    if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') {
+      console.warn(e);
+      toast('Nu am putut porni partajarea ecranului.', 'error');
+    }
+    return;
+  }
+  if (!S.room) {
+    stream.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  const vt = stream.getVideoTracks()[0];
+  if (vt) {
+    vt.contentHint = q.fps >= 60 ? 'motion' : 'detail';
+    vt.addEventListener('ended', () => stopScreenShare());
+  }
+  S.shareBitrate = q.bitrate;
+  S.screenStream = stream;
+  sendMedia();
+  for (const p of S.peers.values()) addScreenTracks(p);
+  renderCall();
+  renderControls();
+}
+
+function stopScreenShare() {
+  if (!S.screenStream) return;
+  const old = S.screenStream;
+  S.screenStream = null;
+  sendMedia();
+  for (const p of S.peers.values()) {
+    for (const s of p.senders.screen) safe(() => p.pc.removeTrack(s));
+    p.senders.screen = [];
+  }
+  old.getTracks().forEach((t) => t.stop());
+  if (S.focusKey === 's:' + S.me) S.focusKey = null;
+  renderCall();
+  renderControls();
+}
+
+async function switchMic() {
+  if (!S.micStream) return;
+  const old = S.micStream;
+  S.micStream = null;
+  if (!(await ensureMic())) {
+    S.micStream = old;
+    return;
+  }
+  const track = S.micStream.getAudioTracks()[0];
+  for (const p of S.peers.values()) {
+    if (p.senders.mic) await p.senders.mic.replaceTrack(track).catch(() => {});
+    else p.senders.mic = p.pc.addTrack(track, S.micStream);
+  }
+  old.getTracks().forEach((t) => t.stop());
+}
+
+function safe(fn) {
+  try {
+    return fn();
+  } catch (e) {
+    console.warn(e);
+  }
+}
+
+/* ============================================================
+ * WebRTC – conexiuni peer-to-peer ("perfect negotiation")
+ * ============================================================ */
+function iceServers() {
+  const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  if (S.settings.turnUrl) {
+    list.push({
+      urls: S.settings.turnUrl.split(',').map((s) => s.trim()).filter(Boolean),
+      username: S.settings.turnUser,
+      credential: S.settings.turnPass
+    });
+  }
+  return list;
+}
+
+function sendSignal(to, data) {
+  send({ t: 'signal', to, data });
+}
+
+function getPeer(id) {
+  let p = S.peers.get(id);
+  if (p) return p;
+  const pc = new RTCPeerConnection({ iceServers: iceServers() });
+  p = {
+    id,
+    pc,
+    polite: S.me > id,
+    makingOffer: false,
+    ignoreOffer: false,
+    queue: Promise.resolve(),
+    streams: new Map(),
+    micStreamId: null,
+    audioEls: new Map(),
+    senders: { mic: null, cam: [], screen: [] }
+  };
+  S.peers.set(id, p);
+
+  pc.onnegotiationneeded = async () => {
+    try {
+      p.makingOffer = true;
+      await pc.setLocalDescription();
+      sendSignal(id, { description: pc.localDescription });
+    } catch (e) {
+      console.warn('negotiation', e);
+    } finally {
+      p.makingOffer = false;
+    }
+  };
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate) sendSignal(id, { candidate });
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === 'failed') pc.restartIce();
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') toast(`Conexiunea cu ${S.users.get(id)?.name || 'un participant'} a eșuat (NAT). Încearcă un server TURN.`, 'error');
+    renderCall();
+  };
+  pc.ontrack = ({ track, streams }) => {
+    const stream = streams[0] || new MediaStream([track]);
+    p.streams.set(stream.id, stream);
+    if (track.kind === 'audio') {
+      const u = S.users.get(id);
+      const isScreen = u?.media?.screenStreamId === stream.id;
+      if (!isScreen && (!p.micStreamId || p.micStreamId === stream.id)) {
+        p.micStreamId = stream.id;
+        watchSpeaking(id, stream);
+      }
+      attachAudio(p, stream);
+    }
+    stream.onremovetrack = () => {
+      if (stream.getTracks().length === 0) {
+        p.streams.delete(stream.id);
+        const a = p.audioEls.get(stream.id);
+        if (a) {
+          a.srcObject = null;
+          a.remove();
+          p.audioEls.delete(stream.id);
+        }
+      }
+      renderCall();
+    };
+    track.onunmute = () => renderCall();
+    renderCall();
+  };
+
+  // Adaugam ce transmitem noi
+  if (S.micStream) {
+    const t = S.micStream.getAudioTracks()[0];
+    if (t) p.senders.mic = pc.addTrack(t, S.micStream);
+  }
+  addCamTracks(p);
+  addScreenTracks(p);
+  return p;
+}
+
+function addCamTracks(p) {
+  if (!S.camStream || p.senders.cam.length) return;
+  p.senders.cam = S.camStream.getTracks().map((t) => p.pc.addTrack(t, S.camStream));
+}
+
+function addScreenTracks(p) {
+  if (!S.screenStream || p.senders.screen.length) return;
+  p.senders.screen = S.screenStream.getTracks().map((t) => {
+    if (t.kind === 'video') {
+      return p.pc.addTransceiver(t, {
+        direction: 'sendonly',
+        streams: [S.screenStream],
+        sendEncodings: [{ maxBitrate: S.shareBitrate }]
+      }).sender;
+    }
+    return p.pc.addTrack(t, S.screenStream);
+  });
+}
+
+function queueSignal(from, data) {
+  if (!S.room) return;
+  const p = getPeer(from);
+  p.queue = p.queue.then(() => handleSignal(p, data)).catch((e) => console.warn('signal', e));
+}
+
+async function handleSignal(p, { description, candidate }) {
+  const pc = p.pc;
+  if (pc.signalingState === 'closed') return;
+  if (description) {
+    const collision = description.type === 'offer' && (p.makingOffer || pc.signalingState !== 'stable');
+    p.ignoreOffer = !p.polite && collision;
+    if (p.ignoreOffer) return;
+    await pc.setRemoteDescription(description);
+    if (description.type === 'offer') {
+      await pc.setLocalDescription();
+      sendSignal(p.id, { description: pc.localDescription });
+    }
+  } else if (candidate) {
+    try {
+      await pc.addIceCandidate(candidate);
+    } catch (e) {
+      if (!p.ignoreOffer) console.warn('ice', e);
+    }
+  }
+}
+
+function attachAudio(p, stream) {
+  if (p.audioEls.has(stream.id)) return;
+  const a = new Audio();
+  a.autoplay = true;
+  a.srcObject = stream;
+  a.muted = S.deafened;
+  a.volume = userVolume(p.id);
+  if (S.settings.speakerId && a.setSinkId) a.setSinkId(S.settings.speakerId).catch(() => {});
+  $('#audio-sink').append(a);
+  a.play().catch(() => {});
+  p.audioEls.set(stream.id, a);
+}
+
+function userVolume(id) {
+  const name = S.users.get(id)?.name;
+  const v = name != null ? S.settings.volumes[name] : undefined;
+  return typeof v === 'number' ? v : 1;
+}
+function setUserVolume(id, v) {
+  const name = S.users.get(id)?.name;
+  if (name == null) return;
+  S.settings.volumes[name] = v;
+  saveSettings();
+  const p = S.peers.get(id);
+  if (p) for (const a of p.audioEls.values()) a.volume = v;
+}
+
+function closePeer(id) {
+  const p = S.peers.get(id);
+  if (!p) return;
+  safe(() => p.pc.close());
+  for (const a of p.audioEls.values()) {
+    a.srcObject = null;
+    a.remove();
+  }
+  unwatchSpeaking(id);
+  S.peers.delete(id);
+  if (S.focusKey && S.focusKey.endsWith(':' + id)) S.focusKey = null;
+}
+function closeAllPeers() {
+  for (const id of [...S.peers.keys()]) closePeer(id);
+}
+
+async function joinVoice(room) {
+  if (S.room === room) return setView('call');
+  ctx();
+  if (S.room) leaveCall(true, true);
+  await ensureMic();
+  send({ t: 'join', room });
+}
+
+function leaveCall(notify = true, silent = false) {
+  if (!S.room) return;
+  if (notify) {
+    for (const [uid, timer] of S.outgoing) {
+      clearTimeout(timer);
+      send({ t: 'call-cancel', room: S.room, to: uid });
+    }
+    send({ t: 'leave' });
+  } else for (const timer of S.outgoing.values()) clearTimeout(timer);
+  S.outgoing.clear();
+  closeAllPeers();
+  stopLocalMedia();
+  S.room = null;
+  S.focusKey = null;
+  stopRing();
+  if (!silent) sounds.leave();
+  sendMedia();
+  setView('chat');
+  renderAll();
+}
+
+async function callUser(id) {
+  if (id === S.me) return;
+  ctx();
+  if (!S.room?.startsWith('dm-') && S.room) leaveCall(true, true);
+  await ensureMic();
+  send({ t: 'call', to: id });
+}
+
+function updateRinging() {
+  const alone = roomMembers().length <= 1;
+  if (S.room && S.outgoing.size > 0 && alone) {
+    if (!ringTimer) startRing('outgoing');
+  } else if (!S.incoming) stopRing();
+  renderCall();
+}
+
+/* ============================================================
+ * Detectare vorbire (inel verde)
+ * ============================================================ */
+const watchers = new Map();
+function watchSpeaking(id, stream) {
+  unwatchSpeaking(id);
+  try {
+    const c = ctx();
+    const src = c.createMediaStreamSource(stream);
+    const an = c.createAnalyser();
+    an.fftSize = 512;
+    src.connect(an);
+    watchers.set(id, { src, an, data: new Uint8Array(an.fftSize), last: 0 });
+  } catch (e) {
+    console.warn('analyser', e);
+  }
+}
+function unwatchSpeaking(id) {
+  const w = watchers.get(id);
+  if (w) safe(() => w.src.disconnect());
+  watchers.delete(id);
+  if (S.speaking.delete(id)) updateSpeakingUI();
+}
+setInterval(() => {
+  const now = performance.now();
+  let changed = false;
+  for (const [id, w] of watchers) {
+    w.an.getByteTimeDomainData(w.data);
+    let sum = 0;
+    for (let i = 0; i < w.data.length; i++) {
+      const v = (w.data[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / w.data.length);
+    const blocked = id === S.me ? S.muted || S.deafened : S.users.get(id)?.media?.muted;
+    if (rms > 0.025 && !blocked) w.last = now;
+    const speaking = now - w.last < 300;
+    if (speaking !== S.speaking.has(id)) {
+      changed = true;
+      speaking ? S.speaking.add(id) : S.speaking.delete(id);
+    }
+  }
+  if (changed) updateSpeakingUI();
+}, 80);
+
+function updateSpeakingUI() {
+  document.querySelectorAll('[data-speak-id]').forEach((node) => {
+    node.classList.toggle('speaking', S.speaking.has(node.dataset.speakId));
+  });
+}
+
+/* ============================================================
+ * Randare UI
+ * ============================================================ */
+function renderAll() {
+  $('#server-name').textContent = S.serverName;
+  $('#server-icon').textContent = initials(S.serverName);
+  $('#server-icon').title = S.serverName;
+  renderSidebar();
+  renderMembers();
+  renderUserPanel();
+  renderHeader();
+  if (S.view === 'chat') renderMessages();
+  renderCall();
+  renderControls();
+}
+
+function renderSidebar() {
+  renderTextChannels();
+  renderVoiceChannels();
+  renderVoicePanel();
+}
+
+function renderTextChannels() {
+  const box = $('#text-channels');
+  box.replaceChildren(
+    ...S.textChannels.map((c) =>
+      h(
+        'div',
+        {
+          class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${S.unread.has(c.id) ? 'unread' : ''}`,
+          onclick: () => openText(c.id)
+        },
+        h('span', { class: 'ch-icon' }, '#'),
+        h('span', { class: 'ch-name' }, c.name)
+      )
+    )
+  );
+}
+
+function voiceUserRow(u) {
+  const icons = h('span', { class: 'vu-icons' });
+  if (u.media?.screen) icons.append(h('span', { class: 'live-badge' }, 'LIVE'));
+  if (u.media?.camera) icons.insertAdjacentHTML('beforeend', icon('camera'));
+  if (u.media?.deafened) icons.insertAdjacentHTML('beforeend', icon('headphones-off'));
+  else if (u.media?.muted) icons.insertAdjacentHTML('beforeend', icon('mic-off'));
+  const row = h('div', { class: 'voice-user', oncontextmenu: (e) => userPopover(e, u.id), onclick: (e) => userPopover(e, u.id) }, avatar(u, 'sm'), h('span', { class: 'vu-name' }, u.name), icons);
+  return row;
+}
+
+function renderVoiceChannels() {
+  const box = $('#voice-channels');
+  box.replaceChildren();
+  for (const c of S.voiceChannels) {
+    box.append(
+      h(
+        'div',
+        { class: `channel ${S.room === c.id && S.view === 'call' ? 'active' : ''}`, onclick: () => joinVoice(c.id) },
+        h('span', { class: 'ch-icon', html: icon('speaker') }),
+        h('span', { class: 'ch-name' }, c.name)
+      )
+    );
+    const members = roomMembers(c.id);
+    if (members.length) box.append(h('div', { class: 'voice-users' }, members.map(voiceUserRow)));
+  }
+  const dm = $('#dm-section');
+  dm.replaceChildren();
+  if (S.room?.startsWith('dm-')) {
+    dm.append(
+      h('div', { class: 'cat' }, 'Apel privat'),
+      h(
+        'div',
+        { class: `channel ${S.view === 'call' ? 'active' : ''}`, onclick: () => setView('call') },
+        h('span', { class: 'ch-icon', html: icon('phone') }),
+        h('span', { class: 'ch-name' }, roomName(S.room))
+      ),
+      h('div', { class: 'voice-users' }, roomMembers().map(voiceUserRow))
+    );
+  }
+  updateSpeakingUI();
+}
+
+function renderVoicePanel() {
+  const vp = $('#voice-panel');
+  vp.classList.toggle('hidden', !S.room);
+  if (!S.room) return;
+  const connecting = [...S.peers.values()].some(
+    (p) => p.pc.getTransceivers().length > 0 && ['new', 'connecting'].includes(p.pc.connectionState)
+  );
+  $('#vp-status').textContent = connecting ? 'Se conectează…' : 'Conectat la voce';
+  $('#vp-status').style.color = connecting ? '#f0b232' : '';
+  $('#vp-room').textContent = `${roomName(S.room)} / ${S.serverName}`;
+  $('#vp-camera').classList.toggle('on', !!S.camStream);
+  $('#vp-screen').classList.toggle('on', !!S.screenStream);
+}
+
+function renderUserPanel() {
+  const m = me();
+  $('#me-avatar-wrap').replaceChildren(avatar(m, 'md', true));
+  $('#me-name').textContent = m.name || S.settings.name;
+  $('#me-status').textContent = S.room ? 'În apel' : 'Online';
+}
+
+function renderControls() {
+  const micOff = S.muted || S.deafened;
+  for (const [id, off] of [
+    ['#btn-mute', micOff],
+    ['#btn-deafen', S.deafened]
+  ]) {
+    const b = $(id);
+    b.classList.toggle('off', off);
+  }
+  $('#btn-mute').innerHTML = icon(micOff ? 'mic-off' : 'mic');
+  $('#btn-deafen').innerHTML = icon(S.deafened ? 'headphones-off' : 'headphones');
+  $('#btn-mute').title = micOff ? 'Activează microfonul' : 'Dezactivează microfonul';
+  $('#btn-deafen').title = S.deafened ? 'Activează sunetul' : 'Dezactivează sunetul';
+
+  $('#cc-mute').innerHTML = icon(micOff ? 'mic-off' : 'mic');
+  $('#cc-mute').className = `cc-btn ${micOff ? 'off' : ''}`;
+  $('#cc-deafen').innerHTML = icon(S.deafened ? 'headphones-off' : 'headphones');
+  $('#cc-deafen').className = `cc-btn ${S.deafened ? 'off' : ''}`;
+  $('#cc-camera').innerHTML = icon(S.camStream ? 'camera' : 'camera-off');
+  $('#cc-camera').className = `cc-btn ${S.camStream ? 'on' : ''}`;
+  $('#cc-screen').innerHTML = icon('screen');
+  $('#cc-screen').className = `cc-btn ${S.screenStream ? 'on' : ''}`;
+  $('#cc-screen').title = S.screenStream ? 'Oprește partajarea' : 'Partajează ecranul';
+  renderVoicePanel();
+}
+
+function renderHeader() {
+  const inCall = S.view === 'call' && S.room;
+  if (inCall) {
+    $('#mh-icon').innerHTML = icon(S.room.startsWith('dm-') ? 'phone' : 'speaker');
+    $('#mh-title').textContent = roomName(S.room);
+  } else {
+    const c = S.textChannels.find((x) => x.id === S.currentText);
+    $('#mh-icon').textContent = '#';
+    $('#mh-title').textContent = c?.name || '';
+  }
+  $('#btn-back-call').classList.toggle('hidden', !(S.room && S.view === 'chat'));
+}
+
+function renderMembers() {
+  $('#members').classList.toggle('hidden', !S.showMembers);
+  const users = [...S.users.values()].sort((a, b) => a.name.localeCompare(b.name));
+  $('#members-title').textContent = `Online — ${users.length}`;
+  $('#member-list').replaceChildren(
+    ...users.map((u) => {
+      let sub = '';
+      if (u.room) sub = S.voiceChannels.find((c) => c.id === u.room) ? `🔊 ${S.voiceChannels.find((c) => c.id === u.room).name}` : '📞 În apel privat';
+      const callBtn =
+        u.id !== S.me
+          ? h('button', {
+              class: 'icon-btn m-call',
+              title: S.room?.startsWith('dm-') ? 'Adaugă în apel' : 'Apelează',
+              html: icon('phone'),
+              onclick: (e) => {
+                e.stopPropagation();
+                callUser(u.id);
+              }
+            })
+          : null;
+      return h(
+        'div',
+        { class: 'member', onclick: (e) => userPopover(e, u.id), oncontextmenu: (e) => userPopover(e, u.id) },
+        avatar(u, 'md', true),
+        h('div', { class: 'm-names' }, h('div', { class: 'm-name', style: { color: u.id === S.me ? 'var(--text-strong)' : '' } }, u.name + (u.id === S.me ? ' (tu)' : '')), sub ? h('div', { class: 'm-sub' }, sub) : null),
+        callBtn
+      );
+    })
+  );
+  updateSpeakingUI();
+}
+
+/* ---------- Chat ---------- */
+function openText(id) {
+  S.currentText = id;
+  S.unread.delete(id);
+  setView('chat');
+}
+
+function setView(view) {
+  if (view === 'call' && !S.room) view = 'chat';
+  S.view = view;
+  $('#chat-view').classList.toggle('hidden', view !== 'chat');
+  $('#call-view').classList.toggle('hidden', view !== 'call');
+  if (view === 'chat') {
+    S.unread.delete(S.currentText);
+    renderMessages();
+    setTimeout(() => $('#msg-input').focus(), 0);
+  }
+  renderHeader();
+  renderSidebar();
+  renderCall();
+}
+
+function messageNode(m, prev) {
+  const grouped = prev && prev.authorId === m.authorId && prev.author === m.author && m.ts - prev.ts < 5 * 60 * 1000;
+  const user = { id: m.authorId, name: m.author, color: m.color };
+  if (grouped) {
+    return h('div', { class: 'msg' }, h('div', { class: 'msg-gutter msg-time-hover' }, fmtShort(m.ts)), h('div', { class: 'msg-body' }, h('div', { class: 'msg-text', html: formatText(m.text) })));
+  }
+  return h(
+    'div',
+    { class: 'msg head' },
+    h('div', { class: 'msg-gutter' }, avatar(user, 'lg')),
+    h(
+      'div',
+      { class: 'msg-body' },
+      h('div', { class: 'msg-meta' }, h('span', { class: 'msg-author', style: { color: m.color } }, m.author), h('span', { class: 'msg-time' }, fmtTime(m.ts))),
+      h('div', { class: 'msg-text', html: formatText(m.text) })
+    )
+  );
+}
+
+function renderMessages() {
+  const box = $('#messages');
+  const c = S.textChannels.find((x) => x.id === S.currentText);
+  if (!c) return box.replaceChildren();
+  const list = S.history[c.id] || [];
+  const nodes = [
+    h('div', { class: 'msg-empty' }, h('h2', {}, `Bine ai venit pe #${c.name}!`), h('div', { class: 'muted' }, `Acesta este începutul canalului #${c.name}.`))
+  ];
+  list.forEach((m, i) => nodes.push(messageNode(m, list[i - 1])));
+  box.replaceChildren(...nodes);
+  box.scrollTop = box.scrollHeight;
+  $('#msg-input').placeholder = `Trimite un mesaj în #${c.name}`;
+  renderTextChannels();
+}
+
+function appendMessage(m, prev) {
+  const box = $('#messages');
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  box.append(messageNode(m, prev));
+  if (nearBottom || m.authorId === S.me) box.scrollTop = box.scrollHeight;
+}
+
+/* ---------- Apel: tile-uri video ---------- */
+const tileEls = new Map();
+
+function findRemoteStream(uid, streamId) {
+  if (!streamId) return null;
+  const p = S.peers.get(uid);
+  const s = p?.streams.get(streamId);
+  return s && s.getVideoTracks().length ? s : null;
+}
+
+function desiredTiles() {
+  const list = [];
+  for (const u of roomMembers()) {
+    const isMe = u.id === S.me;
+    const camStream = isMe ? S.camStream : u.media?.camera ? findRemoteStream(u.id, u.media.cameraStreamId) : null;
+    list.push({ key: 'u:' + u.id, user: u, kind: 'user', stream: camStream, isMe });
+    const sharing = isMe ? !!S.screenStream : !!u.media?.screen;
+    if (sharing) {
+      const scr = isMe ? S.screenStream : findRemoteStream(u.id, u.media.screenStreamId);
+      list.push({ key: 's:' + u.id, user: u, kind: 'screen', stream: scr, isMe });
+    }
+  }
+  return list;
+}
+
+function makeTile(d) {
+  const video = h('video', { autoplay: true, playsinline: true });
+  video.muted = true;
+  const av = avatar(d.user, 'xl');
+  av.classList.add('t-avatar');
+  const label = h('div', { class: 't-label' });
+  const wait = h('div', { class: 't-wait hidden' }, 'Se încarcă ecranul…');
+  const fs = h('button', { class: 't-fs', title: 'Ecran complet', html: icon('fullscreen') });
+  const el = h('div', { class: `tile ${d.kind === 'user' ? 'cam' : 'screen'}` }, video, av, wait, label, fs);
+  el.addEventListener('click', () => {
+    S.focusKey = S.focusKey === d.key ? null : d.key;
+    renderCall();
+  });
+  el.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    toggleFullscreen(el);
+  });
+  fs.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleFullscreen(el);
+  });
+  el.addEventListener('contextmenu', (e) => userPopover(e, d.user.id));
+  return { el, video, av, label, wait };
+}
+
+function toggleFullscreen(el) {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else el.requestFullscreen().catch(() => {});
+}
+
+function updateTile(t, d) {
+  const hasVideo = !!d.stream;
+  if (t.video.srcObject !== d.stream) {
+    t.video.srcObject = d.stream || null;
+    if (d.stream) t.video.play().catch(() => {});
+  }
+  t.video.classList.toggle('hidden', !hasVideo);
+  t.video.classList.toggle('mirror', d.isMe && d.kind === 'user');
+  t.av.classList.toggle('hidden', hasVideo || d.kind === 'screen');
+  t.wait.classList.toggle('hidden', hasVideo || d.kind !== 'screen');
+  if (d.kind === 'user') t.el.dataset.speakId = d.user.id;
+  const muted = d.isMe ? S.muted || S.deafened : d.user.media?.muted || d.user.media?.deafened;
+  const name = d.kind === 'screen' ? `${d.user.name} — ecran` : d.user.name + (d.isMe ? ' (tu)' : '');
+  t.label.innerHTML = '';
+  t.label.append(h('span', {}, name));
+  if (d.kind === 'user' && muted) t.label.insertAdjacentHTML('beforeend', icon(d.user.media?.deafened || (d.isMe && S.deafened) ? 'headphones-off' : 'mic-off'));
+}
+
+function renderCall() {
+  renderVoicePanel();
+  renderHeader();
+  const tilesBox = $('#tiles');
+  if (!S.room) {
+    for (const t of tileEls.values()) t.el.remove();
+    tileEls.clear();
+    $('#call-banner').classList.add('hidden');
+    return;
+  }
+
+  // Banner "Se suna..."
+  const banner = $('#call-banner');
+  if (S.outgoing.size && roomMembers().length <= 1) {
+    const names = [...S.outgoing.keys()].map((id) => S.users.get(id)?.name || '…').join(', ');
+    banner.replaceChildren(h('span', {}, `Se sună ${names}…`));
+    banner.classList.remove('hidden');
+  } else banner.classList.add('hidden');
+
+  const desired = desiredTiles();
+  const keys = new Set(desired.map((d) => d.key));
+  for (const [k, t] of tileEls) {
+    if (!keys.has(k)) {
+      t.el.remove();
+      tileEls.delete(k);
+    }
+  }
+  if (S.focusKey && !keys.has(S.focusKey)) S.focusKey = null;
+
+  for (const d of desired) {
+    let t = tileEls.get(d.key);
+    if (!t) {
+      t = makeTile(d);
+      tileEls.set(d.key, t);
+    }
+    updateTile(t, d);
+  }
+
+  // Layout
+  let strip = tilesBox.querySelector('.strip');
+  if (S.focusKey) {
+    tilesBox.classList.add('focus');
+    tilesBox.style.gridTemplateColumns = '';
+    if (!strip) strip = h('div', { class: 'strip' });
+    const focused = tileEls.get(S.focusKey);
+    tilesBox.replaceChildren(focused.el, strip);
+    focused.el.classList.add('focused');
+    strip.replaceChildren(
+      ...desired
+        .filter((d) => d.key !== S.focusKey)
+        .map((d) => {
+          const el = tileEls.get(d.key).el;
+          el.classList.remove('focused');
+          return el;
+        })
+    );
+  } else {
+    tilesBox.classList.remove('focus');
+    const n = desired.length;
+    const cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    tilesBox.style.gridTemplateColumns = `repeat(${cols}, minmax(0, ${n <= 1 ? '960px' : '1fr'}))`;
+    tilesBox.replaceChildren(
+      ...desired.map((d) => {
+        const el = tileEls.get(d.key).el;
+        el.classList.remove('focused');
+        return el;
+      })
+    );
+  }
+  // video-urile isi pierd redarea cand sunt mutate in DOM
+  for (const t of tileEls.values()) if (t.video.srcObject && t.video.paused) t.video.play().catch(() => {});
+  updateSpeakingUI();
+}
+
+/* ============================================================
+ * Popover utilizator (apel, volum)
+ * ============================================================ */
+let popClose = null;
+function userPopover(e, uid) {
+  e.preventDefault();
+  e.stopPropagation();
+  closePopover();
+  const u = S.users.get(uid);
+  if (!u) return;
+  const pop = h('div', { class: 'popover' }, h('div', { class: 'p-head' }, avatar(u, 'md'), u.name + (uid === S.me ? ' (tu)' : '')));
+  if (uid !== S.me) {
+    pop.append(
+      h('button', {
+        class: 'p-item',
+        html: `${icon('phone')}<span>${S.room?.startsWith('dm-') ? 'Adaugă în apel' : 'Apelează'}</span>`,
+        onclick: () => {
+          closePopover();
+          callUser(uid);
+        }
+      })
+    );
+    if (S.room && u.room === S.room) {
+      const val = Math.round(userVolume(uid) * 100);
+      const lbl = h('div', {}, `Volum utilizator: ${val}%`);
+      const range = h('input', { type: 'range', min: 0, max: 100, value: val });
+      range.addEventListener('input', () => {
+        lbl.textContent = `Volum utilizator: ${range.value}%`;
+        setUserVolume(uid, range.value / 100);
+      });
+      pop.append(h('div', { class: 'p-vol' }, lbl, range));
+    }
+  } else {
+    pop.append(h('button', { class: 'p-item', html: `${icon('gear')}<span>Setări</span>`, onclick: () => (closePopover(), openSettings()) }));
+  }
+  $('#popover-root').append(pop);
+  const r = pop.getBoundingClientRect();
+  const x = Math.min(e.clientX, window.innerWidth - r.width - 8);
+  const y = Math.min(e.clientY, window.innerHeight - r.height - 8);
+  pop.style.left = x + 'px';
+  pop.style.top = y + 'px';
+  const onDoc = (ev) => {
+    if (!pop.contains(ev.target)) closePopover();
+  };
+  setTimeout(() => document.addEventListener('mousedown', onDoc), 0);
+  popClose = () => {
+    document.removeEventListener('mousedown', onDoc);
+    pop.remove();
+  };
+}
+function closePopover() {
+  popClose?.();
+  popClose = null;
+}
+
+/* ============================================================
+ * Modale
+ * ============================================================ */
+function openModal(content, { onClose, dismissable = true } = {}) {
+  const back = h('div', { class: 'modal-backdrop' }, content);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey);
+    back.remove();
+    onClose?.();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape' && dismissable) close();
+  };
+  if (dismissable)
+    back.addEventListener('mousedown', (e) => {
+      if (e.target === back) close();
+    });
+  document.addEventListener('keydown', onKey);
+  $('#modal-root').append(back);
+  return close;
+}
+
+/* ---------- Selector ecran ---------- */
+async function openScreenPicker() {
+  let selected = null;
+  let quality = localStorage.getItem('coms-quality') || '1080p30';
+  let withAudio = false;
+  let tab = 'screen';
+  let sources = [];
+
+  const grid = h('div', { class: 'sources' });
+  const tabs = h('div', { class: 'tabs' });
+  const goBtn = h('button', { class: 'btn primary' }, 'Partajează');
+  const qualitySel = h('select', {}, Object.entries(QUALITIES).map(([k, q]) => h('option', { value: k, selected: k === quality }, q.label)));
+  qualitySel.addEventListener('change', () => (quality = qualitySel.value));
+
+  const canAudio = !isElectron || window.coms.platform === 'win32';
+  const audioChk = h('input', { type: 'checkbox' });
+  audioChk.addEventListener('change', () => (withAudio = audioChk.checked));
+
+  const body = h('div', { class: 'modal-body' });
+  if (isElectron) body.append(tabs, grid);
+  else body.append(h('div', { class: 'muted' }, 'Browserul îți va arăta propria fereastră de selecție după ce apeși „Partajează”.'));
+  body.append(
+    h(
+      'div',
+      { class: 'opts-row' },
+      h('label', {}, 'Calitate', qualitySel),
+      canAudio ? h('label', { class: 'check' }, audioChk, h('span', {}, 'Include sunetul ', h('span', { class: 'hint' }, '(sunetul sistemului)'))) : null
+    )
+  );
+
+  const modal = h(
+    'div',
+    { class: 'modal wide' },
+    h('div', { class: 'modal-head' }, 'Partajează ecranul'),
+    body,
+    h('div', { class: 'modal-foot' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'), goBtn)
+  );
+  const close = openModal(modal);
+
+  goBtn.addEventListener('click', () => {
+    if (isElectron && !selected && sources.length) return toast('Alege un ecran sau o fereastră.');
+    localStorage.setItem('coms-quality', quality);
+    close();
+    startScreenShare({ sourceId: selected, audio: canAudio && withAudio, quality });
+  });
+
+  if (!isElectron) return;
+
+  const drawTabs = () =>
+    tabs.replaceChildren(
+      ...[
+        ['screen', 'Ecrane'],
+        ['window', 'Ferestre']
+      ].map(([k, label]) =>
+        h(
+          'button',
+          {
+            class: `tab ${tab === k ? 'active' : ''}`,
+            onclick: () => {
+              tab = k;
+              drawTabs();
+              drawGrid();
+            }
+          },
+          label
+        )
+      )
+    );
+  const drawGrid = () => {
+    const list = sources.filter((s) => s.type === tab);
+    if (!list.length) {
+      grid.replaceChildren(h('div', { class: 'muted' }, sources.length ? 'Nimic aici.' : 'Se încarcă…'));
+      return;
+    }
+    grid.replaceChildren(
+      ...list.map((s) =>
+        h(
+          'div',
+          {
+            class: `source ${selected === s.id ? 'selected' : ''}`,
+            onclick: () => {
+              selected = s.id;
+              drawGrid();
+            },
+            ondblclick: () => {
+              selected = s.id;
+              goBtn.click();
+            }
+          },
+          s.thumb ? h('img', { src: s.thumb }) : h('div', { class: 'noimg' }),
+          h('div', { class: 's-name', title: s.name }, s.name)
+        )
+      )
+    );
+  };
+  drawTabs();
+  drawGrid();
+  try {
+    sources = await window.coms.getSources();
+    if (!selected) selected = sources.find((s) => s.type === 'screen')?.id || sources[0]?.id || null;
+  } catch (e) {
+    console.warn(e);
+  }
+  drawGrid();
+}
+
+/* ---------- Apel primit ---------- */
+function showIncoming(msg) {
+  closeIncoming();
+  const u = S.users.get(msg.from) || { id: msg.from, name: msg.fromName, color: '#5865f2' };
+  const av = avatar(u, 'xl');
+  av.classList.add('ring');
+  const box = h(
+    'div',
+    { class: 'modal incoming' },
+    av,
+    h('div', { class: 'in-name' }, u.name),
+    h('div', { class: 'muted' }, 'te apelează…'),
+    h(
+      'div',
+      { class: 'in-actions' },
+      h('button', { class: 'round red', title: 'Respinge', html: icon('hangup'), onclick: () => answer(false) }),
+      h('button', { class: 'round green', title: 'Acceptă', html: icon('phone'), onclick: () => answer(true) })
+    )
+  );
+  const close = openModal(box, { dismissable: false });
+  const timer = setTimeout(() => answer(false), 35000);
+  S.incoming = { room: msg.room, from: msg.from, close, timer };
+  startRing('incoming');
+  window.coms?.attention?.();
+  if (document.hidden || !document.hasFocus()) {
+    try {
+      new Notification('Apel primit', { body: `${u.name} te apelează pe Coms` });
+    } catch {}
+  }
+
+  async function answer(accept) {
+    const room = msg.room;
+    closeIncoming();
+    if (accept) {
+      ctx();
+      if (S.room) leaveCall(true, true);
+      await ensureMic();
+      send({ t: 'call-answer', room, accept: true });
+    } else send({ t: 'call-answer', room, accept: false });
+  }
+}
+function closeIncoming() {
+  if (!S.incoming) return;
+  clearTimeout(S.incoming.timer);
+  S.incoming.close();
+  S.incoming = null;
+  stopRing();
+  updateRinging();
+}
+
+/* ---------- Setari ---------- */
+async function openSettings() {
+  const st = S.settings;
+  let devices = [];
+  try {
+    devices = await navigator.mediaDevices.enumerateDevices();
+  } catch {}
+  const opts = (kind, current, fallback) => [
+    h('option', { value: '' }, 'Implicit'),
+    ...devices
+      .filter((d) => d.kind === kind && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .map((d, i) => h('option', { value: d.deviceId, selected: d.deviceId === current }, d.label || `${fallback} ${i + 1}`))
+  ];
+
+  const f = {
+    name: h('input', { value: st.name, maxlength: 32 }),
+    server: h('input', { value: st.server }),
+    password: h('input', { type: 'password', value: st.password }),
+    mic: h('select', {}, opts('audioinput', st.micId, 'Microfon')),
+    speaker: h('select', {}, opts('audiooutput', st.speakerId, 'Difuzor')),
+    cam: h('select', {}, opts('videoinput', st.camId, 'Cameră')),
+    ns: h('input', { type: 'checkbox', checked: st.noiseSuppression }),
+    ec: h('input', { type: 'checkbox', checked: st.echoCancellation }),
+    turnUrl: h('input', { value: st.turnUrl, placeholder: 'turn:server.tau:3478' }),
+    turnUser: h('input', { value: st.turnUser }),
+    turnPass: h('input', { type: 'password', value: st.turnPass })
+  };
+
+  // Indicator nivel microfon (test)
+  const meterFill = h('div');
+  let testStream = null;
+  let testRaf = 0;
+  const startTest = async () => {
+    stopTest();
+    try {
+      testStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: f.mic.value ? { exact: f.mic.value } : undefined } });
+      const c = ctx();
+      const src = c.createMediaStreamSource(testStream);
+      const an = c.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      const data = new Uint8Array(an.fftSize);
+      const loop = () => {
+        an.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) sum += ((v - 128) / 128) ** 2;
+        meterFill.style.width = Math.min(100, Math.sqrt(sum / data.length) * 400) + '%';
+        testRaf = requestAnimationFrame(loop);
+      };
+      loop();
+    } catch {}
+  };
+  const stopTest = () => {
+    cancelAnimationFrame(testRaf);
+    testStream?.getTracks().forEach((t) => t.stop());
+    testStream = null;
+  };
+  f.mic.addEventListener('change', startTest);
+  if (!S.room) startTest();
+
+  const save = async () => {
+    const accountChanged = f.name.value.trim() !== st.name || f.server.value.trim() !== st.server || f.password.value !== st.password;
+    const micChanged = f.mic.value !== st.micId || f.ns.checked !== st.noiseSuppression || f.ec.checked !== st.echoCancellation;
+    const speakerChanged = f.speaker.value !== st.speakerId;
+    Object.assign(st, {
+      name: f.name.value.trim() || st.name,
+      server: f.server.value.trim() || st.server,
+      password: f.password.value,
+      micId: f.mic.value,
+      speakerId: f.speaker.value,
+      camId: f.cam.value,
+      noiseSuppression: f.ns.checked,
+      echoCancellation: f.ec.checked,
+      turnUrl: f.turnUrl.value.trim(),
+      turnUser: f.turnUser.value.trim(),
+      turnPass: f.turnPass.value
+    });
+    saveSettings();
+    close();
+    if (accountChanged) {
+      disconnect();
+      connect();
+      return;
+    }
+    if (micChanged && S.room) await switchMic();
+    if (speakerChanged) for (const p of S.peers.values()) for (const a of p.audioEls.values()) a.setSinkId?.(st.speakerId).catch(() => {});
+    toast('Setările au fost salvate.');
+  };
+
+  const modal = h(
+    'div',
+    { class: 'modal' },
+    h('div', { class: 'modal-head' }, 'Setări'),
+    h(
+      'div',
+      { class: 'modal-body' },
+      h('div', { class: 'section-title' }, 'Cont'),
+      h('label', {}, 'Nume afișat', f.name),
+      h('label', {}, 'Server', f.server),
+      h('label', {}, 'Parola serverului', f.password),
+      h('div', { class: 'section-title' }, 'Voce și video'),
+      h('label', {}, 'Microfon', f.mic),
+      h('div', { class: 'meter', title: 'Vorbește pentru a testa microfonul' }, meterFill),
+      h('label', {}, 'Ieșire audio', f.speaker),
+      h('label', {}, 'Cameră', f.cam),
+      h('label', { class: 'check' }, f.ns, 'Suprimare zgomot'),
+      h('label', { class: 'check' }, f.ec, 'Anulare ecou'),
+      h('div', { class: 'section-title' }, 'Rețea (avansat)'),
+      h('div', { class: 'hint' }, 'Dacă apelurile nu se conectează între rețele diferite, adaugă un server TURN (ex. coturn).'),
+      h('label', {}, 'TURN URL', f.turnUrl),
+      h('div', { class: 'opts-row' }, h('label', {}, 'Utilizator TURN', f.turnUser), h('label', {}, 'Parolă TURN', f.turnPass))
+    ),
+    h(
+      'div',
+      { class: 'modal-foot' },
+      h(
+        'button',
+        {
+          class: 'btn danger',
+          onclick: () => {
+            close();
+            disconnect();
+            showLogin();
+          }
+        },
+        'Deconectare'
+      ),
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'),
+      h('button', { class: 'btn primary', onclick: save }, 'Salvează')
+    )
+  );
+  const close = openModal(modal, { onClose: stopTest });
+}
+
+/* ============================================================
+ * Login
+ * ============================================================ */
+function showLogin() {
+  $('#login').classList.remove('hidden');
+  $('#app').classList.add('hidden');
+  $('#login-name').value = S.settings.name;
+  $('#login-server').value = S.settings.server;
+  $('#login-password').value = S.settings.password;
+  $('#login-btn').disabled = false;
+  $('#login-btn').textContent = 'Conectează-te';
+}
+function hideLogin() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  loginError('');
+}
+function loginError(text) {
+  $('#login-error').textContent = text;
+  $('#login-btn').disabled = false;
+  $('#login-btn').textContent = 'Conectează-te';
+}
+
+$('#login-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  S.settings.name = $('#login-name').value.trim();
+  S.settings.server = $('#login-server').value.trim();
+  S.settings.password = $('#login-password').value;
+  if (!S.settings.name || !S.settings.server) return;
+  saveSettings();
+  loginError('');
+  $('#login-btn').disabled = true;
+  $('#login-btn').textContent = 'Se conectează…';
+  ctx();
+  disconnect();
+  connect();
+});
+
+/* ============================================================
+ * Evenimente UI
+ * ============================================================ */
+$('#composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('#msg-input');
+  const text = input.value.trim();
+  if (!text || !S.currentText) return;
+  send({ t: 'chat', channel: S.currentText, text });
+  input.value = '';
+});
+
+$('#btn-mute').addEventListener('click', toggleMute);
+$('#btn-deafen').addEventListener('click', toggleDeafen);
+$('#btn-settings').innerHTML = icon('gear');
+$('#btn-settings').addEventListener('click', openSettings);
+$('#btn-members').innerHTML = icon('users');
+$('#btn-members').addEventListener('click', () => {
+  S.showMembers = !S.showMembers;
+  renderMembers();
+});
+$('#btn-back-call').innerHTML = icon('speaker');
+$('#btn-back-call').addEventListener('click', () => setView('call'));
+
+$('#vp-leave').innerHTML = icon('disconnect');
+$('#vp-leave').addEventListener('click', () => leaveCall());
+$('#vp-info').addEventListener('click', () => setView('call'));
+$('#vp-camera').innerHTML = icon('camera');
+$('#vp-camera').addEventListener('click', toggleCamera);
+$('#vp-screen').innerHTML = icon('screen');
+$('#vp-screen').addEventListener('click', openScreenShare);
+
+$('#cc-mute').addEventListener('click', toggleMute);
+$('#cc-deafen').addEventListener('click', toggleDeafen);
+$('#cc-camera').addEventListener('click', toggleCamera);
+$('#cc-screen').addEventListener('click', openScreenShare);
+$('#cc-leave').innerHTML = icon('hangup');
+$('#cc-leave').addEventListener('click', () => leaveCall());
+
+// Scurtaturi: Ctrl+Shift+M = mute, Ctrl+Shift+D = deafen
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
+    e.preventDefault();
+    toggleMute();
+  } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    toggleDeafen();
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (S.room) send({ t: 'leave' });
+});
+
+if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+
+/* ============================================================
+ * Start
+ * ============================================================ */
+renderControls();
+showLogin();
+if (S.settings.name && S.settings.server) {
+  $('#login-btn').disabled = true;
+  $('#login-btn').textContent = 'Se conectează…';
+  connect();
+}
