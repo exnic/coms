@@ -31,7 +31,7 @@ The server listens on port **3000**. On first start it creates `server/config.js
 | `port` | the port (default 3000) |
 | `password` | password needed to join the server (empty = no password) |
 | `serverName` | the name shown in the app |
-| `admins` | administrators, by name, e.g. `["Leo"]` (see below) |
+| `admins` | administrators, by name, (see below) |
 | `textChannels` / `voiceChannels` | the channel lists (`id` + `name`); can also be edited from the app |
 | `maxFileMB` / `maxStorageMB` | max size of one file / total storage for files |
 
