@@ -234,29 +234,114 @@ const httpServer = http.createServer((req, res) => {
     res.writeHead(404);
     return res.end('Not found');
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer'
+  });
   fs.createReadStream(filePath).pipe(res);
 });
 
 const wss = new WebSocketServer({ server: httpServer, maxPayload: 256 * 1024 });
 
+// ---------- Protectii ----------
+const LIMITS = {
+  maxConnections: Number(config.maxConnections || 200),
+  maxConnectionsPerIp: Number(config.maxConnectionsPerIp || 20),
+  authFailsBeforeBlock: 5,
+  authBlockMs: 15 * 60 * 1000,
+  helloTimeoutMs: 10 * 1000,
+  msgWindowMs: 10 * 1000,
+  maxMsgsPerWindow: 400
+};
+/** ip -> numar conexiuni deschise */
+const connsPerIp = new Map();
+/** ip -> { fails, blockedUntil } */
+const authFails = new Map();
+
+function passwordMatches(given) {
+  // Comparatie in timp constant (nu dezvaluie cat din parola e corect)
+  const a = crypto.createHash('sha256').update(String(given ?? '')).digest();
+  const b = crypto.createHash('sha256').update(PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+function isBlocked(ip) {
+  const f = authFails.get(ip);
+  return !!(f && f.blockedUntil > Date.now());
+}
+function registerAuthFail(ip) {
+  const f = authFails.get(ip) || { fails: 0, blockedUntil: 0 };
+  f.fails += 1;
+  if (f.fails >= LIMITS.authFailsBeforeBlock) {
+    f.blockedUntil = Date.now() + LIMITS.authBlockMs;
+    f.fails = 0;
+    console.warn(`[coms] ! ${ip} blocat 15 minute (prea multe parole gresite)`);
+  }
+  authFails.set(ip, f);
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, f] of authFails) if (f.blockedUntil < now && f.fails === 0) authFails.delete(ip);
+}, 60 * 1000);
+
 wss.on('connection', (ws, req) => {
   let client = null;
-  const ip = req.socket.remoteAddress;
+  const ip = String(req.socket.remoteAddress || '').replace('::ffff:', '');
+
+  // Limite de conexiuni
+  const ipConns = (connsPerIp.get(ip) || 0) + 1;
+  if (wss.clients.size > LIMITS.maxConnections || ipConns > LIMITS.maxConnectionsPerIp) {
+    return ws.close(1013, 'prea multe conexiuni');
+  }
+  connsPerIp.set(ip, ipConns);
+  ws.on('close', () => {
+    const n = (connsPerIp.get(ip) || 1) - 1;
+    if (n <= 0) connsPerIp.delete(ip);
+    else connsPerIp.set(ip, n);
+  });
+
+  if (isBlocked(ip)) {
+    ws.send(JSON.stringify({ t: 'auth-failed', message: 'Prea multe încercări greșite. Încearcă din nou peste 15 minute.' }));
+    return ws.close();
+  }
+
+  // Cine nu se prezinta in 10 secunde e deconectat
+  const helloTimer = setTimeout(() => {
+    if (!client) ws.terminate();
+  }, LIMITS.helloTimeoutMs);
+
+  // Limita de mesaje (anti-spam / anti-flood)
+  let windowStart = Date.now();
+  let windowCount = 0;
 
   ws.on('message', (raw) => {
+    const now = Date.now();
+    if (now - windowStart > LIMITS.msgWindowMs) {
+      windowStart = now;
+      windowCount = 0;
+    }
+    if (++windowCount > LIMITS.maxMsgsPerWindow) {
+      console.warn(`[coms] ! ${client?.name || ip} deconectat (prea multe mesaje)`);
+      return ws.terminate();
+    }
     let msg;
     try {
       msg = JSON.parse(raw.toString());
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
     if (!client) {
-      if (msg.t !== 'hello') return;
-      if (PASSWORD && msg.password !== PASSWORD) {
+      if (msg.t !== 'hello') return ws.terminate();
+      if (PASSWORD && !passwordMatches(msg.password)) {
+        registerAuthFail(ip);
+        console.warn(`[coms] ! parola gresita de la ${ip}`);
         ws.send(JSON.stringify({ t: 'auth-failed', message: 'Parola serverului este gresita.' }));
         return ws.close();
       }
+      clearTimeout(helloTimer);
+      authFails.delete(ip);
       const name = String(msg.name || '').trim().slice(0, 32) || 'Anonim';
       client = {
         id: shortId(),
