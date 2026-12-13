@@ -129,7 +129,7 @@ function createWindow() {
     height: 800,
     minWidth: 940,
     minHeight: 560,
-    backgroundColor: '#313338',
+    backgroundColor: '#1e2630',
     title: 'Coms',
     icon: path.join(__dirname, 'build', 'icon.png'),
     autoHideMenuBar: true,

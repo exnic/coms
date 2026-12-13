@@ -1,4 +1,4 @@
-# Coms – alternativă simplă la Discord
+# Coms – chat și apeluri pentru grupuri mici, pe serverul tău
 
 Chat text, apeluri vocale/video 1-la-1, apeluri de grup (canale vocale) și partajare ecran.
 Merge pe **Windows** și **Linux** (aplicație desktop Electron) și, bonus, direct din browser.
@@ -98,3 +98,7 @@ Setările (⚙️ jos-stânga): microfon, difuzoare, cameră, suprimare zgomot, 
 - **Sunetul la screen share** se poate captura doar pe Windows; pe Linux se partajează doar imaginea.
 - **Linux Wayland**: partajarea ecranului trece prin dialogul de sistem (PipeWire/xdg-desktop-portal). Pe X11 merge selectorul aplicației.
 - Fără conturi: oricine știe adresa (și parola, dacă ai pus una) poate intra. Pune o parolă în `config.json` dacă serverul e public.
+
+## Notă
+
+Coms este un proiect independent. Nu este afiliat, sponsorizat sau aprobat de Discord Inc., Slack, TeamSpeak ori alți producători de aplicații de comunicare. Toate numele de produse menționate aparțin proprietarilor lor.

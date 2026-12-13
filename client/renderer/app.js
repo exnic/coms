@@ -28,7 +28,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-const SLASH = '<line x1="3" y1="3" x2="21" y2="21" stroke="#f23f43" stroke-width="2.4" stroke-linecap="round"/>';
+const SLASH = '<line x1="3" y1="3" x2="21" y2="21" stroke="#e5484d" stroke-width="2.4" stroke-linecap="round"/>';
 const P = {
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z',
   headphones: 'M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h2a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9z',
@@ -60,7 +60,7 @@ function initials(name) {
   return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase();
 }
 function avatar(user, size = 'md', withStatus = false) {
-  const a = h('div', { class: `avatar ${size}`, style: { background: user?.color || '#5865f2' }, dataset: { speakId: user?.id || '' } }, initials(user?.name));
+  const a = h('div', { class: `avatar ${size}`, style: { background: user?.color || '#0f9b8e' }, dataset: { speakId: user?.id || '' } }, initials(user?.name));
   if (withStatus) {
     const st = user?.id === S.me ? myStatus() : user?.status || 'online';
     a.append(h('span', { class: `status-dot st-${st}`, title: STATUS[st]?.label || '' }));
@@ -458,7 +458,7 @@ function onMessage(msg) {
 /* ============================================================
  * Helperi pentru utilizatori / camere
  * ============================================================ */
-const me = () => S.users.get(S.me) || { id: S.me, name: S.settings.name, color: '#5865f2', media: {} };
+const me = () => S.users.get(S.me) || { id: S.me, name: S.settings.name, color: '#0f9b8e', media: {} };
 
 /* ---------- Identitate si conversatii (canale + mesaje private) ---------- */
 function myIdentity() {
@@ -583,7 +583,7 @@ function badgeImage(n) {
   const c = document.createElement('canvas');
   c.width = c.height = 32;
   const g = c.getContext('2d');
-  g.fillStyle = '#f23f43';
+  g.fillStyle = '#e5484d';
   g.beginPath();
   g.arc(16, 16, 16, 0, Math.PI * 2);
   g.fill();
@@ -598,8 +598,8 @@ function badgeImage(n) {
 /* ---------- Status (online / plecat / nu deranjati) si mute ---------- */
 const STATUS = {
   online: { label: 'Online', color: 'var(--green)' },
-  away: { label: 'Plecat', color: '#f0b232' },
-  dnd: { label: 'Nu deranjați', color: '#f23f43' }
+  away: { label: 'Plecat', color: '#f5a524' },
+  dnd: { label: 'Nu deranjați', color: '#e5484d' }
 };
 const MUTE_FOR = [
   ['15 minute', 15 * 60e3],
@@ -1392,7 +1392,7 @@ function renderDmList() {
         },
         h(
           'div',
-          { class: `avatar dm-avatar`, style: { background: u?.color || '#4e5058', opacity: online.has(k) ? 1 : 0.5 } },
+          { class: `avatar dm-avatar`, style: { background: u?.color || '#46525f', opacity: online.has(k) ? 1 : 0.5 } },
           initials(d.name),
           u ? h('span', { class: `status-dot st-${u.status || 'online'}` }) : null
         ),
@@ -1504,7 +1504,7 @@ function renderVoicePanel() {
     (p) => p.pc.getTransceivers().length > 0 && ['new', 'connecting'].includes(p.pc.connectionState)
   );
   $('#vp-status').textContent = connecting ? 'Se conectează…' : 'Conectat la voce';
-  $('#vp-status').style.color = connecting ? '#f0b232' : '';
+  $('#vp-status').style.color = connecting ? '#f5a524' : '';
   $('#vp-room').textContent = `${roomName(S.room)} / ${S.serverName}`;
   $('#vp-camera').classList.toggle('on', !!S.camStream);
   $('#vp-screen').classList.toggle('on', !!S.screenStream);
@@ -1569,7 +1569,7 @@ function renderHeader() {
 function renderMembers() {
   $('#members').classList.toggle('hidden', !S.showMembers);
   const users = [...S.users.values()].sort((a, b) => a.name.localeCompare(b.name));
-  $('#members-title').textContent = `Online — ${users.length}`;
+  $('#members-title').textContent = `Conectați · ${users.length}`;
   $('#member-list').replaceChildren(
     ...users.map((u) => {
       let sub = '';
@@ -1800,7 +1800,7 @@ function renderMessages() {
   const nodes = [
     isDm(id)
       ? h('div', { class: 'msg-empty' }, h('h2', {}, title), h('div', { class: 'muted' }, `Începutul conversației private cu ${title}. Doar voi doi vedeți aceste mesaje.`))
-      : h('div', { class: 'msg-empty' }, h('h2', {}, `Bine ai venit pe #${title}!`), h('div', { class: 'muted' }, `Acesta este începutul canalului #${title}.`))
+      : h('div', { class: 'msg-empty' }, h('h2', {}, `#${title}`), h('div', { class: 'muted' }, `Aici apar mesajele din #${title}. Scrie primul ceva!`))
   ];
   let dividerEl = null;
   list.forEach((m, i) => {
@@ -2195,7 +2195,7 @@ async function openScreenPicker() {
 /* ---------- Apel primit ---------- */
 function showIncoming(msg) {
   closeIncoming();
-  const u = S.users.get(msg.from) || { id: msg.from, name: msg.fromName, color: '#5865f2' };
+  const u = S.users.get(msg.from) || { id: msg.from, name: msg.fromName, color: '#0f9b8e' };
   const av = avatar(u, 'xl');
   av.classList.add('ring');
   const box = h(

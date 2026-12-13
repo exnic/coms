@@ -103,7 +103,7 @@ const voiceIds = new Set(config.voiceChannels.map((c) => c.id));
 const textIds = new Set(config.textChannels.map((c) => c.id));
 
 const STATUSES = ['online', 'away', 'dnd'];
-const COLORS = ['#5865f2', '#eb459e', '#57f287', '#fee75c', '#ed4245', '#3ba55c', '#faa61a', '#9b59b6', '#1abc9c', '#e67e22'];
+const COLORS = ['#0f9b8e', '#e5484d', '#f5a524', '#3b82f6', '#a855f7', '#ec4899', '#22c55e', '#f97316', '#06b6d4', '#84cc16'];
 
 const shortId = () => crypto.randomBytes(6).toString('hex');
 
