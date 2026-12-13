@@ -3,6 +3,7 @@
   "productName": "Coms",
   "version": "1.0.0",
   "description": "Chat, apeluri vocale/video si screen share pentru grupuri mici",
+  "homepage": "https://github.com/exnic/coms",
   "main": "main.js",
   "desktopName": "coms.desktop",
   "private": true,
