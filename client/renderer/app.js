@@ -192,7 +192,14 @@ const isElectron = !!window.coms?.isElectron;
  * ============================================================ */
 let audioCtx = null;
 function ctx() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Windows/a game can suspend the sound: we start it again right away
+    const c = audioCtx;
+    c.onstatechange = () => {
+      if (c === audioCtx && c.state === 'suspended') c.resume().catch(() => {});
+    };
+  }
   if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   return audioCtx;
 }
@@ -277,7 +284,11 @@ function connect() {
   ws.onclose = () => {
     if (S.ws !== ws) return;
     S.connected = false;
-    if (S.room) leaveCall(false);
+    if (S.room) {
+      // We go back into the same call when the connection returns
+      S.rejoinRoom = S.manualClose ? null : S.room;
+      leaveCall(false, true);
+    }
     closeIncoming();
     if (S.manualClose) return;
     if (!S.welcomed) {
@@ -286,12 +297,15 @@ function connect() {
       return;
     }
     $('#conn-banner').classList.remove('hidden');
-    S.reconnectTimer = setTimeout(connect, 3000);
+    // The first attempt quickly (a short drop), then every 3 seconds
+    S.reconnectTimer = setTimeout(connect, S.retried ? 3000 : 500);
+    S.retried = true;
   };
 }
 
 function disconnect() {
   S.manualClose = true;
+  S.rejoinRoom = null;
   S.welcomed = false;
   if (S.room) leaveCall();
   try {
@@ -326,6 +340,14 @@ function onMessage(msg) {
       renderAll();
       updateUnreadUI();
       sendMedia();
+      S.retried = false;
+      if (S.rejoinRoom) {
+        const room = S.rejoinRoom;
+        S.rejoinRoom = null;
+        if (room.startsWith('dm-') || S.voiceChannels.some((c) => c.id === room)) {
+          joinVoice(room).then(() => toast('The connection came back: you are in the call again.'));
+        }
+      }
       break;
     }
     case 'auth-failed':
@@ -813,7 +835,7 @@ function roomName(room) {
 /* ============================================================
  * Local media
  * ============================================================ */
-async function ensureMic() {
+async function ensureMic(quiet = false) {
   if (S.micStream) return true;
   try {
     S.micStream = await navigator.mediaDevices.getUserMedia({
@@ -831,11 +853,15 @@ async function ensureMic() {
       S.micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     } catch (e2) {
       console.warn('mic error', e2);
-      toast('No access to the microphone. Joining the call without a microphone.', 'error');
+      if (!quiet) toast('No access to the microphone. Joining the call without a microphone.', 'error');
       S.micStream = null;
       return false;
     }
   }
+  // A game (or Windows) can take the microphone away: then we take it again by ourselves.
+  // ('ended' does not fire when we stop the track ourselves, only when it is taken away.)
+  const micTrack = S.micStream.getAudioTracks()[0];
+  if (micTrack) micTrack.onended = () => recoverMic('the microphone stopped');
   applyMicState();
   watchSpeaking(S.me, S.micStream);
   return true;
@@ -995,21 +1021,129 @@ function stopScreenShare() {
   renderControls();
 }
 
-async function switchMic() {
-  if (!S.micStream) return;
+/** Takes the microphone again and sends the new track to everyone in the call */
+async function replaceMic(quiet = false) {
   const old = S.micStream;
   S.micStream = null;
-  if (!(await ensureMic())) {
+  if (!(await ensureMic(quiet))) {
     S.micStream = old;
-    return;
+    return false;
   }
   const track = S.micStream.getAudioTracks()[0];
   for (const p of S.peers.values()) {
     if (p.senders.mic) await p.senders.mic.replaceTrack(track).catch(() => {});
     else p.senders.mic = p.pc.addTrack(track, S.micStream);
   }
-  old.getTracks().forEach((t) => t.stop());
+  old?.getTracks().forEach((t) => t.stop());
+  return true;
 }
+
+async function switchMic() {
+  if (!S.micStream) return;
+  await replaceMic();
+}
+
+/* ============================================================
+ * Recovery: games can take over the audio devices, change the default
+ * device or briefly cut the network. The call then repairs itself.
+ * ============================================================ */
+let micRecovering = false;
+async function recoverMic(reason) {
+  if (!S.room || micRecovering) return;
+  micRecovering = true;
+  console.warn('recovering the microphone:', reason);
+  try {
+    if (await replaceMic(true)) sendMedia();
+  } finally {
+    micRecovering = false;
+  }
+}
+
+/** Rebuilds the sound path of everyone in the call on a new AudioContext */
+function rebuildAudio(reason) {
+  console.warn('rebuilding audio:', reason);
+  const old = audioCtx;
+  audioCtx = null;
+  ctxLastTime = -1;
+  ctxStuck = 0;
+  for (const p of S.peers.values()) {
+    for (const a of p.audioEls.values()) releaseAudioEl(a);
+    p.audioEls.clear();
+    for (const stream of p.streams.values()) {
+      if (stream.getAudioTracks().some((t) => t.readyState === 'live')) attachAudio(p, stream);
+    }
+    const mic = p.micStreamId && p.streams.get(p.micStreamId);
+    if (mic) watchSpeaking(p.id, mic);
+  }
+  if (S.micStream) watchSpeaking(S.me, S.micStream);
+  try {
+    old?.close();
+  } catch {}
+}
+
+/** Sends the sound to the chosen speakers again (or to the default ones if they disappeared) */
+async function applySpeakers() {
+  let sink = S.settings.speakerId || '';
+  if (sink) {
+    const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    if (!devs.some((d) => d.kind === 'audiooutput' && d.deviceId === sink)) sink = '';
+  }
+  for (const p of S.peers.values()) {
+    for (const a of p.audioEls.values()) {
+      if (a.setSinkId) a.setSinkId(sink).catch(() => {});
+      a.play().catch(() => {});
+    }
+  }
+}
+
+let devChangeTimer = null;
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  clearTimeout(devChangeTimer);
+  devChangeTimer = setTimeout(async () => {
+    if (!S.room) return;
+    const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const track = S.micStream?.getAudioTracks()[0];
+    const chosenGone = S.settings.micId && !devs.some((d) => d.kind === 'audioinput' && d.deviceId === S.settings.micId);
+    // On the default microphone (or if the chosen one disappeared) we follow the system's new default
+    if (!S.settings.micId || chosenGone || !track || track.readyState === 'ended') recoverMic('the audio devices changed');
+    rebuildAudio('the audio devices changed');
+    applySpeakers();
+  }, 800);
+});
+
+let ctxLastTime = -1;
+let ctxStuck = 0;
+let lastRebuild = 0;
+setInterval(() => {
+  if (!S.room) return;
+  // 1. Sound: the AudioContext was suspended or is stuck (its device was taken over)
+  if (audioCtx) {
+    if (audioCtx.state !== 'running' && audioCtx.state !== 'closed') audioCtx.resume().catch(() => {});
+    if (audioCtx.state === 'running' && audioCtx.currentTime === ctxLastTime) ctxStuck++;
+    else ctxStuck = 0;
+    ctxLastTime = audioCtx.currentTime;
+    if (ctxStuck >= 2 && Date.now() - lastRebuild > 15000) {
+      lastRebuild = Date.now();
+      rebuildAudio('the sound device stopped responding');
+    }
+  }
+  // 2. Microphone: the track was taken away
+  const track = S.micStream?.getAudioTracks()[0];
+  if (S.micStream && (!track || track.readyState === 'ended')) recoverMic('the microphone track ended');
+  // 3. Connections: if one stays interrupted, start it again
+  const now = Date.now();
+  for (const p of S.peers.values()) {
+    const st = p.pc.connectionState;
+    if (st === 'disconnected' || st === 'failed') {
+      p.badSince = p.badSince || now;
+      if (now - p.badSince > 4000 && now - (p.lastRestart || 0) > 10000) {
+        p.lastRestart = now;
+        console.warn('restarting the connection with', p.id);
+        safe(() => p.pc.restartIce());
+      }
+    } else p.badSince = 0;
+  }
+}, 2000);
 
 function safe(fn) {
   try {

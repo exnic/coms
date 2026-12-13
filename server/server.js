@@ -245,6 +245,10 @@ function handleAdmin(client, msg) {
   }
 }
 
+/** dm room id -> Map(name key -> until when) of people who lost the connection and may come back */
+const dmRejoin = new Map();
+const DM_REJOIN_MS = 30000;
+
 function leaveRoom(client) {
   const roomId = client.room;
   if (!roomId) return;
@@ -259,8 +263,15 @@ function leaveRoom(client) {
       roomInvites.delete(roomId);
     } else if (roomId.startsWith('dm-') && set.size === 1) {
       // Only one person is left in a private call: tell them it is over.
-      const [lastId] = set;
-      send(clients.get(lastId), { t: 'call-ended', room: roomId, by: client.id });
+      // If the other one only lost the connection, we wait for them a little first.
+      const end = () => {
+        const left = rooms.get(roomId);
+        if (left?.size !== 1) return;
+        const [lastId] = left;
+        send(clients.get(lastId), { t: 'call-ended', room: roomId, by: client.id });
+      };
+      if (client.dropped) setTimeout(end, DM_REJOIN_MS);
+      else end();
     }
   }
 }
@@ -618,6 +629,12 @@ function handle(client, msg) {
         joinRoom(client, roomId);
       } else if (roomId.startsWith('dm-') && (rooms.get(roomId)?.size || roomInvites.get(roomId)?.has(client.id))) {
         const inv = roomInvites.get(roomId);
+        // Someone who was in this call and lost the connection may come back (with the same name)
+        const back = dmRejoin.get(roomId)?.get(nameKey(client.name));
+        if (inv && back && back > Date.now()) {
+          inv.add(client.id);
+          dmRejoin.get(roomId).delete(nameKey(client.name));
+        }
         if (inv && !inv.has(client.id)) return send(client, { t: 'error', message: 'You are not invited to this call.' });
         joinRoom(client, roomId);
       } else return;
@@ -940,7 +957,7 @@ wss.on('connection', (ws, req) => {
     try {
       handle(client, msg);
     } catch (e) {
-      console.error('[coms] Eroare:', e);
+      console.error('[coms] Error:', e);
     }
   });
 
@@ -952,6 +969,19 @@ wss.on('connection', (ws, req) => {
     if (!client) return;
     console.log(`[coms] - ${client.name}`);
     fileTokens.delete(client.fileToken);
+    if (client.room?.startsWith('dm-')) {
+      // The connection dropped during a private call: they may come back
+      client.dropped = true;
+      if (!dmRejoin.has(client.room)) dmRejoin.set(client.room, new Map());
+      dmRejoin.get(client.room).set(nameKey(client.name), Date.now() + DM_REJOIN_MS);
+      const roomId = client.room;
+      setTimeout(() => {
+        const m = dmRejoin.get(roomId);
+        if (!m) return;
+        for (const [k, until] of m) if (until <= Date.now()) m.delete(k);
+        if (!m.size) dmRejoin.delete(roomId);
+      }, DM_REJOIN_MS + 1000);
+    }
     leaveRoom(client);
     clients.delete(client.id);
     const m = members[nameKey(client.name)];

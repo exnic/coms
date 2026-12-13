@@ -6,6 +6,13 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 
+// Calls must keep working when a game (full screen) covers the window or it is minimized:
+// Chromium would otherwise treat the hidden window as "in the background" and slow it down.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 if (process.platform === 'linux') {
   // Screen sharing on Wayland (PipeWire)
   app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
