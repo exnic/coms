@@ -67,7 +67,7 @@ Windows SmartScreen may warn about an unsigned app → *More info → Run anyway
 - **`Coms-<version>.AppImage`** (any distro, **updates itself**): has everything inside, installs nothing.
   Right-click → *Properties → Permissions →* tick "Allow executing as program", then double-click.
   On first start it adds itself to the applications menu, with an icon.
-- **`coms_<version>_amd64.deb`** (Ubuntu/Debian/Mint): double-click → App Center / Software Manager opens → *Install*.
+- **`coms_<version>_amd64.deb`** (Ubuntu/Debian/Mint, **updates itself** from 1.1.4): double-click → App Center / Software Manager opens → *Install*.
   Dependencies are installed automatically.
 - **`Coms-<version>-x86_64.flatpak`** (**Bazzite**, SteamOS, Fedora Silverblue/Kinoite and other "immutable" systems,
   but works on any Linux with Flatpak): double-click → **Discover** (or GNOME Software) opens → *Install*.
@@ -75,8 +75,9 @@ Windows SmartScreen may warn about an unsigned app → *More info → Run anyway
   The `.deb` does not work at all on these systems.
 
 ### Automatic updates
-The installed Windows version and the AppImage check GitHub Releases at startup and every 4 hours,
-download new versions in the background and offer **Restart now** (or install when you close the app).
+The installed Windows version, the AppImage and the `.deb` package check GitHub Releases at startup and every 4 hours,
+download new versions in the background and offer **Restart now** (Windows and AppImage also install when you close the app).
+With the `.deb`, the system asks for your password when you press **Restart now**. Flatpak is updated through Discover / GNOME Software.
 You can also check from **Settings → App → Check for updates**.
 
 ### Building

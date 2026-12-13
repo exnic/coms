@@ -2620,15 +2620,22 @@ function closeIncoming() {
 /* ============================================================
  * Automatic updates (desktop app only)
  * ============================================================ */
-const UPD = { state: null, version: null, percent: 0, bar: null };
+const UPD = { state: null, version: null, percent: 0, bar: null, needsPassword: false, installing: false };
 function updateSection() {
   const status = h('span', { class: 'hint' }, 'Checking…');
   const btn = h('button', { class: 'btn ghost', type: 'button' }, 'Check for updates');
   const box = h('div', { class: 'update-row' }, h('div', {}, h('b', {}, 'Version: '), h('span', { id: 'app-version' }, '…'), ' ', status), btn);
   const show = (r) => {
     $('#app-version', box).textContent = r.current || '?';
-    if (!r.supported) status.textContent = '— automatic updates only work in the installed version (Windows) and the AppImage.';
-    else if (UPD.state === 'ready' || r.ready) status.textContent = `— version ${UPD.version || r.ready} is downloaded and installs on restart.`;
+    if (r.needsPassword) UPD.needsPassword = true;
+    if (!r.supported) status.textContent = '— automatic updates work in the installed Windows version, the AppImage and the .deb package (Flatpak: through Discover / Software).';
+    else if (UPD.state === 'ready' || r.ready) {
+      UPD.version = UPD.version || r.ready;
+      status.textContent = UPD.needsPassword
+        ? `— version ${UPD.version} is downloaded: press "Restart now" to install it.`
+        : `— version ${UPD.version} is downloaded and installs on restart.`;
+      if (!UPD.bar?.isConnected) showUpdateBar();
+    }
     else if (UPD.state === 'downloading' || UPD.state === 'progress') status.textContent = `— downloading ${UPD.version || ''}… ${UPD.percent || 0}%`;
     else if (r.error) status.textContent = '— could not check right now, will try again later.';
     else if (r.available === false || (r.latest && r.latest === r.current)) status.textContent = '— you have the latest version.';
@@ -2649,15 +2656,42 @@ function showUpdateBar() {
   UPD.bar = h(
     'div',
     { class: 'update-bar' },
-    h('div', {}, h('b', {}, `Version ${UPD.version} is ready.`), h('div', { class: 'hint' }, S.room ? 'Restart after the call — it installs in a few seconds.' : 'It installs in a few seconds.')),
+    h(
+      'div',
+      {},
+      h('b', {}, `Version ${UPD.version} is ready.`),
+      h(
+        'div',
+        { class: 'hint' },
+        (S.room ? 'Restart after the call — it installs in a few seconds.' : 'It installs in a few seconds.') +
+          (UPD.needsPassword ? ' The system will ask for your password to install it.' : '')
+      )
+    ),
     h('button', { class: 'btn ghost', onclick: () => UPD.bar.remove() }, 'Later'),
-    h('button', { class: 'btn primary', onclick: () => window.coms.installUpdate() }, 'Restart now')
+    h(
+      'button',
+      {
+        class: 'btn primary',
+        onclick: () => {
+          UPD.installing = true;
+          window.coms.installUpdate();
+        }
+      },
+      'Restart now'
+    )
   );
   document.body.append(UPD.bar);
 }
 if (isElectron && window.coms.onUpdate) {
   window.coms.onUpdate((m) => {
     if (m.version) UPD.version = m.version;
+    if (m.needsPassword) UPD.needsPassword = true;
+    if (m.state === 'error' && UPD.installing) {
+      UPD.installing = false;
+      toast('The update was not installed (the password was not entered?). Try again with "Restart now".', 'error');
+      UPD.state = 'ready';
+      return;
+    }
     if (m.state === 'progress') UPD.percent = m.percent;
     else UPD.state = m.state;
     if (m.state === 'ready') showUpdateBar();

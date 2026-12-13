@@ -110,16 +110,28 @@ let win = null;
 let shareRequest = { id: null, audio: false };
 
 // ---------- Automatic updates (from GitHub releases) ----------
-// Only works in the installed Windows version (not the portable one) and in the AppImage.
-// The .deb / Flatpak packages are updated manually (or by the package manager).
+// Works in the installed Windows version (not the portable one), the AppImage and the .deb package.
+// The .deb is installed with the system's password dialog (pkexec), only when the user presses
+// "Restart now". Flatpak is updated by Discover / GNOME Software.
 let updater = null;
 let updateReady = null;
 let updateBusy = false;
 let lastCheck = 0;
+let installing = false;
+/** The .deb package leaves the file resources/package-type with the text "deb" */
+function isDebInstall() {
+  if (process.platform !== 'linux' || !app.isPackaged || process.env.APPIMAGE || process.env.FLATPAK_ID) return false;
+  try {
+    return fs.readFileSync(path.join(process.resourcesPath, 'package-type'), 'utf8').trim() === 'deb';
+  } catch {
+    return false;
+  }
+}
+const IS_DEB = isDebInstall();
 function updatesSupported() {
   if (!app.isPackaged) return false;
   if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_DIR;
-  if (process.platform === 'linux') return !!process.env.APPIMAGE;
+  if (process.platform === 'linux') return !!process.env.APPIMAGE || IS_DEB;
   return false;
 }
 function getUpdater() {
@@ -131,7 +143,8 @@ function getUpdater() {
     return null;
   }
   updater.autoDownload = true;
-  updater.autoInstallOnAppQuit = true;
+  // The .deb needs the password: it installs only when the user asks (no dialog when closing the app)
+  updater.autoInstallOnAppQuit = !IS_DEB;
   updater.allowPrerelease = false;
   updater.allowDowngrade = false;
   // Only for local tests: an update source other than GitHub
@@ -147,17 +160,20 @@ function getUpdater() {
   updater.on('update-downloaded', (i) => {
     console.log('[update] downloaded', i.version);
     updateReady = i.version;
-    tell({ state: 'ready', version: i.version });
+    tell({ state: 'ready', version: i.version, needsPassword: IS_DEB });
   });
   updater.on('error', (err) => {
     console.warn('update:', err?.message);
-    // The error only matters if a download was in progress
-    if (updateBusy || !updateReady) tell({ state: 'error' });
+    // The error only matters if a download or an installation was in progress
+    if (installing) {
+      installing = false;
+      tell({ state: 'error' });
+    } else if (updateBusy || !updateReady) tell({ state: 'error' });
   });
   return updater;
 }
 async function checkForUpdate(manual = false) {
-  const base = { supported: updatesSupported(), current: app.getVersion() };
+  const base = { supported: updatesSupported(), current: app.getVersion(), needsPassword: IS_DEB };
   const u = getUpdater();
   if (!u) return base;
   if (updateReady) return { ...base, ready: updateReady };
@@ -306,6 +322,7 @@ app.whenReady().then(() => {
   ipcMain.handle('check-update', (_e, manual) => checkForUpdate(!!manual));
   ipcMain.handle('install-update', () => {
     if (!updateReady) return false;
+    installing = true;
     setImmediate(() => getUpdater()?.quitAndInstall(false, true));
     return true;
   });
