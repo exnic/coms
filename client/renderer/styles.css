@@ -183,7 +183,9 @@ input:focus, select:focus { box-shadow: 0 0 0 2px var(--accent); }
 .file-card .file-name:hover { text-decoration: underline; }
 .file-card .file-size { font-size: 12px; color: var(--muted); }
 .file-card .icon-btn svg { width: 22px; height: 22px; }
-.file-img { margin-top: 4px; max-width: min(420px, 100%); max-height: 320px; border-radius: 8px; cursor: zoom-in; display: block; background: var(--bg-panel); }
+.file-card.expired { opacity: .55; }
+.file-card.expired .file-name { color: var(--muted); text-decoration: line-through; cursor: default; }
+.file-img {margin-top: 4px; max-width: min(420px, 100%); max-height: 320px; border-radius: 8px; cursor: zoom-in; display: block; background: var(--bg-panel); }
 .file-img.loading { width: 240px; height: 160px; }
 
 .drop-overlay { position: absolute; inset: 8px; z-index: 20; border: 2px dashed var(--accent); border-radius: 12px;

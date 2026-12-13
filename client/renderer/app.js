@@ -324,6 +324,16 @@ function onMessage(msg) {
       if (msg.msg.authorId !== S.me && (document.hidden || msg.channel !== S.currentText)) sounds.message();
       break;
     }
+    case 'files-expired': {
+      const ids = new Set(msg.ids || []);
+      for (const list of Object.values(S.history)) for (const m of list) if (m.file && ids.has(m.file.id)) m.file.expired = true;
+      for (const id of ids) {
+        blobCache.get(id)?.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+        blobCache.delete(id);
+      }
+      if (S.view === 'chat') renderMessages();
+      break;
+    }
     case 'room-joined': {
       if (S.room && S.room !== msg.room) closeAllPeers();
       S.room = msg.room;
@@ -1148,7 +1158,16 @@ function openLightbox(file, url) {
   );
   document.body.append(box);
 }
+function expiredCard(file) {
+  return h(
+    'div',
+    { class: 'file-card expired', title: 'Fișierul a fost șters de pe server ca să facă loc fișierelor noi.' },
+    h('div', { class: 'file-icon', html: icon('file') }),
+    h('div', { class: 'file-info' }, h('div', { class: 'file-name' }, file.name), h('div', { class: 'file-size' }, `${fmtSize(file.size)} · expirat`))
+  );
+}
 function attachmentNode(file) {
+  if (file.expired) return expiredCard(file);
   if (file.type && file.type.startsWith('image/')) {
     const img = h('img', { class: 'file-img loading', alt: file.name, title: `${file.name} · ${fmtSize(file.size)}` });
     fileBlobUrl(file)

@@ -143,14 +143,52 @@ function postMessage(client, channel, extra) {
   broadcast({ t: 'chat', channel, msg: m });
 }
 
-function storageUsed() {
-  let total = 0;
+/** Octeti rezervati de incarcarile in curs (ca doua incarcari simultane sa nu depaseasca limita) */
+let pendingBytes = 0;
+
+/** Fisierele salvate, cu marimea si data mesajului lor (cele fara mesaj au data fisierului) */
+function storedFiles() {
+  const msgTs = new Map();
+  for (const list of Object.values(history)) for (const m of list) if (m.file) msgTs.set(m.file.id, m.ts);
+  const files = [];
   for (const f of fs.readdirSync(UPLOAD_DIR)) {
+    if (!f.endsWith('.bin')) continue;
+    const id = f.slice(0, -4);
     try {
-      total += fs.statSync(path.join(UPLOAD_DIR, f)).size;
+      const st = fs.statSync(path.join(UPLOAD_DIR, f));
+      files.push({ id, size: st.size, ts: msgTs.get(id) ?? st.mtimeMs });
     } catch {}
   }
-  return total;
+  return files;
+}
+
+/**
+ * Face loc pentru un fisier nou stergand cele mai vechi fisiere, pana incape.
+ * Mesajele raman in chat, dar fisierele lor sunt marcate ca expirate.
+ */
+function makeRoom(needed) {
+  const cap = Number(config.maxStorageMB) * 1024 * 1024;
+  const files = storedFiles().sort((a, b) => a.ts - b.ts);
+  let used = files.reduce((s, f) => s + f.size, 0) + pendingBytes;
+  const expired = [];
+  for (const f of files) {
+    if (used + needed <= cap) break;
+    try {
+      fs.unlinkSync(filePathOf(f.id));
+    } catch {
+      continue;
+    }
+    used -= f.size;
+    expired.push(f.id);
+  }
+  if (expired.length) {
+    const set = new Set(expired);
+    for (const list of Object.values(history)) for (const m of list) if (m.file && set.has(m.file.id)) m.file.expired = true;
+    scheduleSave();
+    broadcast({ t: 'files-expired', ids: expired });
+    console.log(`[coms] spatiu plin: am sters ${expired.length} fisiere vechi`);
+  }
+  return used + needed <= cap;
 }
 
 function cleanFileName(name) {
@@ -178,11 +216,12 @@ function handleUpload(req, res, client) {
   const declared = Number(req.headers['content-length'] || 0);
   if (!declared) return sendJson(res, 411, { error: 'Fisier gol.' });
   if (declared > maxBytes) return sendJson(res, 413, { error: `Fișierul e prea mare (maxim ${config.maxFileMB} MB).` });
-  if (storageUsed() + declared > Number(config.maxStorageMB) * 1024 * 1024) {
+  if ((client.uploads || 0) >= 3) return sendJson(res, 429, { error: 'Prea multe încărcări în același timp.' });
+  if (!makeRoom(declared)) {
     return sendJson(res, 507, { error: 'Serverul nu mai are spațiu pentru fișiere.' });
   }
-  if ((client.uploads || 0) >= 3) return sendJson(res, 429, { error: 'Prea multe încărcări în același timp.' });
   client.uploads = (client.uploads || 0) + 1;
+  pendingBytes += declared;
 
   const id = crypto.randomBytes(12).toString('hex');
   const tmp = filePathOf(id) + '.part';
@@ -192,6 +231,7 @@ function handleUpload(req, res, client) {
   const fail = (status, error) => {
     if (failed) return;
     failed = true;
+    release();
     out.destroy();
     fs.unlink(tmp, () => {});
     if (!res.headersSent) sendJson(res, status, { error });
@@ -202,12 +242,23 @@ function handleUpload(req, res, client) {
     if (size > maxBytes) fail(413, `Fișierul e prea mare (maxim ${config.maxFileMB} MB).`);
   });
   req.on('aborted', () => fail(400, 'Încărcare întreruptă.'));
-  req.on('close', () => (client.uploads = Math.max(0, (client.uploads || 1) - 1)));
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    pendingBytes = Math.max(0, pendingBytes - declared);
+    client.uploads = Math.max(0, (client.uploads || 1) - 1);
+  };
+  // Rezervarea se elibereaza abia dupa ce fisierul e salvat (sau incarcarea a esuat)
+  req.on('close', () => {
+    if (!req.complete) fail(400, 'Încărcare întreruptă.');
+  });
   req.pipe(out);
   out.on('error', () => fail(500, 'Eroare la salvare.'));
   out.on('finish', () => {
     if (failed) return;
     fs.rename(tmp, filePathOf(id), (err) => {
+      release();
       if (err) return fail(500, 'Eroare la salvare.');
       const type = String(q.get('type') || '').toLowerCase();
       const file = { id, name: cleanFileName(q.get('name')), size, type: INLINE_TYPES.has(type) ? type : '' };
