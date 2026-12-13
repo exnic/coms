@@ -109,7 +109,11 @@ const DEFAULT_SETTINGS = {
   turnUrl: '',
   turnUser: '',
   turnPass: '',
-  volumes: {}
+  volumes: {},
+  localMutes: {},
+  // Cheie secreta generata o singura data: dovedeste serverului ca numele e al tau
+  // (necesara pentru mesajele private).
+  identity: ''
 };
 function loadSettings() {
   try {
@@ -160,6 +164,9 @@ const S = {
   deafened: false,
   speaking: new Set(),
   focusKey: null,
+
+  verified: false,
+  dms: new Map(), // nume mic -> { name, messages }
 
   incoming: null, // {room, from, fromName, close, timer}
   outgoing: new Map() // userId -> timer
@@ -243,7 +250,7 @@ function connect() {
   }
   S.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ t: 'hello', name: S.settings.name, password: S.settings.password }));
+    ws.send(JSON.stringify({ t: 'hello', name: S.settings.name, password: S.settings.password, identity: myIdentity() }));
   };
   ws.onmessage = (e) => {
     let msg;
@@ -292,8 +299,11 @@ function onMessage(msg) {
       S.textChannels = msg.textChannels;
       S.voiceChannels = msg.voiceChannels;
       S.history = msg.history || {};
+      S.verified = !!msg.verified;
+      S.dms = new Map();
+      for (const d of msg.dms || []) S.dms.set(nameKey(d.with), { name: d.with, messages: d.messages || [] });
       S.users = new Map(msg.users.map((u) => [u.id, u]));
-      if (!S.currentText || !S.textChannels.find((c) => c.id === S.currentText)) S.currentText = S.textChannels[0]?.id;
+      if (!S.currentText || !chatExists(S.currentText)) S.currentText = S.textChannels[0]?.id;
       $('#conn-banner').classList.add('hidden');
       hideLogin();
       renderAll();
@@ -324,9 +334,34 @@ function onMessage(msg) {
       if (msg.msg.authorId !== S.me && (document.hidden || msg.channel !== S.currentText)) sounds.message();
       break;
     }
+    case 'dm': {
+      const k = nameKey(msg.with);
+      if (!S.dms.has(k)) S.dms.set(k, { name: msg.with, messages: [] });
+      const list = S.dms.get(k).messages;
+      list.push(msg.msg);
+      const id = 'dm:' + k;
+      if (id === S.currentText && S.view === 'chat') appendMessage(msg.msg, list[list.length - 2]);
+      else S.unread.add(id);
+      renderDmList();
+      if (msg.msg.authorId !== S.me && (document.hidden || id !== S.currentText)) sounds.message();
+      break;
+    }
+    case 'channels': {
+      S.textChannels = msg.textChannels;
+      S.voiceChannels = msg.voiceChannels;
+      for (const c of S.textChannels) S.history[c.id] = S.history[c.id] || [];
+      if (!chatExists(S.currentText)) {
+        S.currentText = S.textChannels[0]?.id;
+        if (S.view === 'chat') renderMessages();
+      }
+      renderSidebar();
+      renderHeader();
+      renderMembers();
+      break;
+    }
     case 'files-expired': {
       const ids = new Set(msg.ids || []);
-      for (const list of Object.values(S.history)) for (const m of list) if (m.file && ids.has(m.file.id)) m.file.expired = true;
+      for (const list of allChatLists()) for (const m of list) if (m.file && ids.has(m.file.id)) m.file.expired = true;
       for (const id of ids) {
         blobCache.get(id)?.then((u) => URL.revokeObjectURL(u)).catch(() => {});
         blobCache.delete(id);
@@ -416,6 +451,41 @@ function onMessage(msg) {
  * Helperi pentru utilizatori / camere
  * ============================================================ */
 const me = () => S.users.get(S.me) || { id: S.me, name: S.settings.name, color: '#5865f2', media: {} };
+
+/* ---------- Identitate si conversatii (canale + mesaje private) ---------- */
+function myIdentity() {
+  if (!/^[a-f0-9]{64}$/.test(S.settings.identity || '')) {
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    S.settings.identity = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+    saveSettings();
+  }
+  return S.settings.identity;
+}
+const nameKey = (n) => String(n || '').trim().toLowerCase();
+const isDm = (id) => typeof id === 'string' && id.startsWith('dm:');
+function chatExists(id) {
+  if (!id) return false;
+  return isDm(id) ? S.dms.has(id.slice(3)) : !!S.textChannels.find((c) => c.id === id);
+}
+function chatList(id) {
+  if (isDm(id)) return S.dms.get(id.slice(3))?.messages || [];
+  return S.history[id] || [];
+}
+function chatTitle(id) {
+  if (isDm(id)) return S.dms.get(id.slice(3))?.name || id.slice(3);
+  return S.textChannels.find((c) => c.id === id)?.name || '';
+}
+function* allChatLists() {
+  yield* Object.values(S.history);
+  for (const d of S.dms.values()) yield d.messages;
+}
+function openDm(name) {
+  if (!S.verified) return toast('Serverul nu suportă încă mesaje private.', 'error');
+  const k = nameKey(name);
+  if (!S.dms.has(k)) S.dms.set(k, { name, messages: [] });
+  openText('dm:' + k);
+}
 function roomMembers(room = S.room) {
   if (!room) return [];
   const list = [...S.users.values()].filter((u) => u.room === room);
@@ -512,7 +582,15 @@ function toggleDeafen() {
   renderControls();
 }
 function applyDeafen() {
-  for (const p of S.peers.values()) for (const a of p.audioEls.values()) a.muted = S.deafened;
+  for (const id of S.peers.keys()) applyUserAudio(id);
+}
+function releaseAudioEl(a) {
+  a.srcObject = null;
+  a.remove();
+  if (a._keep) a._keep.srcObject = null;
+  try {
+    a._gain?.disconnect();
+  } catch {}
 }
 
 async function toggleCamera() {
@@ -708,8 +786,7 @@ function getPeer(id) {
         p.streams.delete(stream.id);
         const a = p.audioEls.get(stream.id);
         if (a) {
-          a.srcObject = null;
-          a.remove();
+          releaseAudioEl(a);
           p.audioEls.delete(stream.id);
         }
       }
@@ -775,17 +852,35 @@ async function handleSignal(p, { description, candidate }) {
   }
 }
 
+// Sunetul fiecarei persoane trece printr-un GainNode, ca volumul sa poata
+// depasi 100% (pana la 200%). Elementul <audio> cu stream-ul original ramane
+// atasat (mut), altfel Chromium nu porneste fluxul audio WebRTC.
 function attachAudio(p, stream) {
   if (p.audioEls.has(stream.id)) return;
+  const keep = new Audio();
+  keep.muted = true;
+  keep.srcObject = stream;
+  keep.play().catch(() => {});
   const a = new Audio();
   a.autoplay = true;
-  a.srcObject = stream;
-  a.muted = S.deafened;
-  a.volume = userVolume(p.id);
+  let gain = null;
+  try {
+    const c = ctx();
+    const src = c.createMediaStreamSource(stream);
+    gain = c.createGain();
+    const dest = c.createMediaStreamDestination();
+    src.connect(gain).connect(dest);
+    a.srcObject = dest.stream;
+  } catch {
+    a.srcObject = stream; // fallback: volum maxim 100%
+  }
+  a._gain = gain;
+  a._keep = keep;
   if (S.settings.speakerId && a.setSinkId) a.setSinkId(S.settings.speakerId).catch(() => {});
   $('#audio-sink').append(a);
   a.play().catch(() => {});
   p.audioEls.set(stream.id, a);
+  applyUserAudio(p.id);
 }
 
 function userVolume(id) {
@@ -793,23 +888,44 @@ function userVolume(id) {
   const v = name != null ? S.settings.volumes[name] : undefined;
   return typeof v === 'number' ? v : 1;
 }
+function isLocallyMuted(id) {
+  const name = S.users.get(id)?.name;
+  return name != null && !!S.settings.localMutes?.[name];
+}
+function applyUserAudio(id) {
+  const p = S.peers.get(id);
+  if (!p) return;
+  const v = userVolume(id);
+  for (const a of p.audioEls.values()) {
+    a.muted = S.deafened || isLocallyMuted(id);
+    if (a._gain) a._gain.gain.value = v;
+    else a.volume = Math.min(1, v);
+  }
+}
 function setUserVolume(id, v) {
   const name = S.users.get(id)?.name;
   if (name == null) return;
   S.settings.volumes[name] = v;
   saveSettings();
-  const p = S.peers.get(id);
-  if (p) for (const a of p.audioEls.values()) a.volume = v;
+  applyUserAudio(id);
+}
+function setLocalMute(id, muted) {
+  const name = S.users.get(id)?.name;
+  if (name == null) return;
+  S.settings.localMutes = S.settings.localMutes || {};
+  if (muted) S.settings.localMutes[name] = true;
+  else delete S.settings.localMutes[name];
+  saveSettings();
+  applyUserAudio(id);
+  renderSidebar();
+  renderMembers();
 }
 
 function closePeer(id) {
   const p = S.peers.get(id);
   if (!p) return;
   safe(() => p.pc.close());
-  for (const a of p.audioEls.values()) {
-    a.srcObject = null;
-    a.remove();
-  }
+  for (const a of p.audioEls.values()) releaseAudioEl(a);
   unwatchSpeaking(id);
   S.peers.delete(id);
   if (S.focusKey && S.focusKey.endsWith(':' + id)) S.focusKey = null;
@@ -933,7 +1049,20 @@ function renderAll() {
 function renderSidebar() {
   renderTextChannels();
   renderVoiceChannels();
+  renderDmList();
   renderVoicePanel();
+}
+
+function editButton(kind, c) {
+  return h('span', {
+    class: 'ch-edit',
+    title: 'Editează',
+    html: icon('gear'),
+    onclick: (e) => {
+      e.stopPropagation();
+      openChannelDialog(kind, c);
+    }
+  });
 }
 
 function renderTextChannels() {
@@ -944,19 +1073,91 @@ function renderTextChannels() {
         'div',
         {
           class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${S.unread.has(c.id) ? 'unread' : ''}`,
-          onclick: () => openText(c.id)
+          onclick: () => openText(c.id),
+          oncontextmenu: (e) => (e.preventDefault(), openChannelDialog('text', c))
         },
         h('span', { class: 'ch-icon' }, '#'),
-        h('span', { class: 'ch-name' }, c.name)
+        h('span', { class: 'ch-name' }, c.name),
+        editButton('text', c)
       )
     )
   );
+}
+
+function renderDmList() {
+  const box = $('#dm-list-section');
+  if (!S.verified || !S.dms.size) return box.replaceChildren();
+  const online = new Set([...S.users.values()].map((u) => nameKey(u.name)));
+  const convs = [...S.dms.entries()].sort((a, b) => (b[1].messages.at(-1)?.ts || 0) - (a[1].messages.at(-1)?.ts || 0));
+  box.replaceChildren(
+    h('div', { class: 'cat' }, 'Mesaje private'),
+    ...convs.map(([k, d]) => {
+      const id = 'dm:' + k;
+      const u = [...S.users.values()].find((x) => nameKey(x.name) === k);
+      return h(
+        'div',
+        {
+          class: `channel ${S.view === 'chat' && S.currentText === id ? 'active' : ''} ${S.unread.has(id) ? 'unread' : ''}`,
+          onclick: () => openText(id),
+          title: online.has(k) ? 'Online' : 'Offline'
+        },
+        h('div', { class: `avatar dm-avatar`, style: { background: u?.color || '#4e5058', opacity: online.has(k) ? 1 : 0.5 } }, initials(d.name)),
+        h('span', { class: 'ch-name' }, d.name),
+        S.unread.has(id) ? h('span', { class: 'unread-dot' }) : null
+      );
+    })
+  );
+}
+
+/* ---------- Creare / editare canale ---------- */
+function openChannelDialog(kind, ch = null) {
+  const isVoice = kind === 'voice';
+  const nameIn = h('input', { value: ch?.name || '', maxlength: 32, placeholder: isVoice ? 'ex. Jocuri' : 'ex. poze' });
+  const limitIn = h('input', { type: 'number', min: 0, max: 99, value: ch?.limit || 0 });
+  const err = h('div', { class: 'login-error' });
+  const save = () => {
+    const name = nameIn.value.trim();
+    if (!name) return (err.textContent = 'Scrie un nume.');
+    if (ch) send({ t: 'channel-update', id: ch.id, name, limit: Number(limitIn.value) || 0 });
+    else send({ t: 'channel-create', kind, name, limit: Number(limitIn.value) || 0 });
+    close();
+  };
+  const del = () => {
+    const what = isVoice ? `camera „${ch.name}”` : `canalul #${ch.name} și toate mesajele și fișierele din el`;
+    if (!confirm(`Sigur ștergi ${what}?`)) return;
+    send({ t: 'channel-delete', id: ch.id });
+    close();
+  };
+  nameIn.addEventListener('keydown', (e) => e.key === 'Enter' && save());
+  const modal = h(
+    'div',
+    { class: 'modal' },
+    h('div', { class: 'modal-head' }, ch ? (isVoice ? 'Editează camera' : 'Editează canalul') : isVoice ? 'Cameră vocală nouă' : 'Canal text nou'),
+    h(
+      'div',
+      { class: 'modal-body' },
+      h('label', {}, 'Nume', nameIn),
+      isVoice ? h('label', {}, h('span', {}, 'Limită de persoane ', h('span', { class: 'muted' }, '(0 = fără limită)')), limitIn) : null,
+      err
+    ),
+    h(
+      'div',
+      { class: 'modal-foot' },
+      ch ? h('button', { class: 'btn danger', onclick: del }, 'Șterge') : null,
+      h('div', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Renunță'),
+      h('button', { class: 'btn primary', onclick: save }, ch ? 'Salvează' : 'Creează')
+    )
+  );
+  const close = openModal(modal);
+  setTimeout(() => nameIn.focus(), 0);
 }
 
 function voiceUserRow(u) {
   const icons = h('span', { class: 'vu-icons' });
   if (u.media?.screen) icons.append(h('span', { class: 'live-badge' }, 'LIVE'));
   if (u.media?.camera) icons.insertAdjacentHTML('beforeend', icon('camera'));
+  if (u.id !== S.me && isLocallyMuted(u.id)) icons.append(h('span', { class: 'local-muted', title: 'Dezactivat pentru tine', html: icon('speaker', { off: true }) }));
   if (u.media?.deafened) icons.insertAdjacentHTML('beforeend', icon('headphones-off'));
   else if (u.media?.muted) icons.insertAdjacentHTML('beforeend', icon('mic-off'));
   const row = h('div', { class: 'voice-user', oncontextmenu: (e) => userPopover(e, u.id), onclick: (e) => userPopover(e, u.id) }, avatar(u, 'sm'), h('span', { class: 'vu-name' }, u.name), icons);
@@ -967,15 +1168,21 @@ function renderVoiceChannels() {
   const box = $('#voice-channels');
   box.replaceChildren();
   for (const c of S.voiceChannels) {
+    const members = roomMembers(c.id);
     box.append(
       h(
         'div',
-        { class: `channel ${S.room === c.id && S.view === 'call' ? 'active' : ''}`, onclick: () => joinVoice(c.id) },
+        {
+          class: `channel ${S.room === c.id && S.view === 'call' ? 'active' : ''}`,
+          onclick: () => joinVoice(c.id),
+          oncontextmenu: (e) => (e.preventDefault(), openChannelDialog('voice', c))
+        },
         h('span', { class: 'ch-icon', html: icon('speaker') }),
-        h('span', { class: 'ch-name' }, c.name)
+        h('span', { class: 'ch-name' }, c.name),
+        c.limit ? h('span', { class: 'ch-limit', title: 'Persoane / limită' }, `${members.length}/${c.limit}`) : null,
+        editButton('voice', c)
       )
     );
-    const members = roomMembers(c.id);
     if (members.length) box.append(h('div', { class: 'voice-users' }, members.map(voiceUserRow)));
   }
   const dm = $('#dm-section');
@@ -1048,9 +1255,8 @@ function renderHeader() {
     $('#mh-icon').innerHTML = icon(S.room.startsWith('dm-') ? 'phone' : 'speaker');
     $('#mh-title').textContent = roomName(S.room);
   } else {
-    const c = S.textChannels.find((x) => x.id === S.currentText);
-    $('#mh-icon').textContent = '#';
-    $('#mh-title').textContent = c?.name || '';
+    $('#mh-icon').textContent = isDm(S.currentText) ? '@' : '#';
+    $('#mh-title').textContent = chatTitle(S.currentText);
   }
   $('#btn-back-call').classList.toggle('hidden', !(S.room && S.view === 'chat'));
 }
@@ -1229,7 +1435,8 @@ function uploadOne(file, channel) {
     h('div', { class: 'bar' }, bar)
   );
   $('#uploads').append(row);
-  const qs = new URLSearchParams({ channel, name: file.name, type: file.type || '' });
+  const target = isDm(channel) ? { dm: chatTitle(channel) } : { channel };
+  const qs = new URLSearchParams({ ...target, name: file.name, type: file.type || '' });
   xhr.open('POST', `${httpBase()}/upload?${qs}`);
   xhr.setRequestHeader('X-Coms-Token', S.fileToken);
   xhr.upload.onprogress = (e) => {
@@ -1278,17 +1485,21 @@ function messageNode(m, prev) {
 
 function renderMessages() {
   const box = $('#messages');
-  const c = S.textChannels.find((x) => x.id === S.currentText);
-  if (!c) return box.replaceChildren();
-  const list = S.history[c.id] || [];
+  const id = S.currentText;
+  if (!chatExists(id)) return box.replaceChildren();
+  const title = chatTitle(id);
+  const list = chatList(id);
   const nodes = [
-    h('div', { class: 'msg-empty' }, h('h2', {}, `Bine ai venit pe #${c.name}!`), h('div', { class: 'muted' }, `Acesta este începutul canalului #${c.name}.`))
+    isDm(id)
+      ? h('div', { class: 'msg-empty' }, h('h2', {}, title), h('div', { class: 'muted' }, `Începutul conversației private cu ${title}. Doar voi doi vedeți aceste mesaje.`))
+      : h('div', { class: 'msg-empty' }, h('h2', {}, `Bine ai venit pe #${title}!`), h('div', { class: 'muted' }, `Acesta este începutul canalului #${title}.`))
   ];
   list.forEach((m, i) => nodes.push(messageNode(m, list[i - 1])));
   box.replaceChildren(...nodes);
   box.scrollTop = box.scrollHeight;
-  $('#msg-input').placeholder = `Trimite un mesaj în #${c.name}`;
+  $('#msg-input').placeholder = isDm(id) ? `Trimite un mesaj lui ${title}` : `Trimite un mesaj în #${title}`;
   renderTextChannels();
+  renderDmList();
 }
 
 function appendMessage(m, prev) {
@@ -1457,6 +1668,18 @@ function userPopover(e, uid) {
   if (!u) return;
   const pop = h('div', { class: 'popover' }, h('div', { class: 'p-head' }, avatar(u, 'md'), u.name + (uid === S.me ? ' (tu)' : '')));
   if (uid !== S.me) {
+    if (S.verified && u.verified) {
+      pop.append(
+        h('button', {
+          class: 'p-item',
+          html: `${icon('chat')}<span>Trimite mesaj</span>`,
+          onclick: () => {
+            closePopover();
+            openDm(u.name);
+          }
+        })
+      );
+    }
     pop.append(
       h('button', {
         class: 'p-item',
@@ -1465,18 +1688,29 @@ function userPopover(e, uid) {
           closePopover();
           callUser(uid);
         }
-      })
+      }),
+      h('div', { class: 'p-sep' })
     );
-    if (S.room && u.room === S.room) {
-      const val = Math.round(userVolume(uid) * 100);
-      const lbl = h('div', {}, `Volum utilizator: ${val}%`);
-      const range = h('input', { type: 'range', min: 0, max: 100, value: val });
-      range.addEventListener('input', () => {
-        lbl.textContent = `Volum utilizator: ${range.value}%`;
-        setUserVolume(uid, range.value / 100);
-      });
-      pop.append(h('div', { class: 'p-vol' }, lbl, range));
-    }
+    // Volum (pana la 200%) si dezactivare doar pentru mine; se tin minte dupa nume
+    const val = Math.round(userVolume(uid) * 100);
+    const num = h('span', {}, `${val}%`);
+    const range = h('input', { type: 'range', min: 0, max: 200, step: 5, value: val });
+    range.addEventListener('input', () => {
+      num.textContent = `${range.value}%`;
+      setUserVolume(uid, range.value / 100);
+    });
+    range.addEventListener('dblclick', () => {
+      range.value = 100;
+      num.textContent = '100%';
+      setUserVolume(uid, 1);
+    });
+    const muteChk = h('input', { type: 'checkbox' });
+    muteChk.checked = isLocallyMuted(uid);
+    muteChk.addEventListener('change', () => setLocalMute(uid, muteChk.checked));
+    pop.append(
+      h('div', { class: 'p-vol', title: 'Dublu-click pe bară: înapoi la 100%' }, h('div', { class: 'p-vol-row' }, h('span', {}, 'Volum'), num), range),
+      h('label', { class: 'p-check' }, muteChk, h('span', {}, 'Dezactivează pentru mine'))
+    );
   } else {
     pop.append(h('button', { class: 'p-item', html: `${icon('gear')}<span>Setări</span>`, onclick: () => (closePopover(), openSettings()) }));
   }
@@ -1916,11 +2150,14 @@ $('#composer').addEventListener('submit', (e) => {
   const input = $('#msg-input');
   const text = input.value.trim();
   if (!text || !S.currentText) return;
-  send({ t: 'chat', channel: S.currentText, text });
+  if (isDm(S.currentText)) send({ t: 'dm', to: chatTitle(S.currentText), text });
+  else send({ t: 'chat', channel: S.currentText, text });
   input.value = '';
 });
 
 // Fisiere: buton, lipire (Ctrl+V) si tragere in fereastra
+$('#add-text').addEventListener('click', () => openChannelDialog('text'));
+$('#add-voice').addEventListener('click', () => openChannelDialog('voice'));
 $('#btn-attach').innerHTML = icon('plus');
 $('#btn-attach').addEventListener('click', () => $('#file-input').click());
 $('#file-input').addEventListener('change', (e) => {

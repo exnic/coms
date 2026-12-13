@@ -43,8 +43,17 @@ const PASSWORD = process.env.COMS_PASSWORD ?? config.password ?? '';
 
 // ---------- Istoric mesaje ----------
 let history = {};
+/** Conversatii private: cheie (vezi dmKey) -> mesaje */
+let dms = {};
+/** Nume revendicate: nume mic -> { name, hash } (hash = sha256 al cheii secrete a persoanei) */
+let identities = {};
 try {
-  if (fs.existsSync(DATA_PATH)) history = readJson(DATA_PATH).history || {};
+  if (fs.existsSync(DATA_PATH)) {
+    const d = readJson(DATA_PATH);
+    history = d.history || {};
+    dms = d.dms || {};
+    identities = d.identities || {};
+  }
 } catch (e) {
   console.warn('[coms] Nu am putut citi data.json:', e.message);
 }
@@ -54,11 +63,33 @@ let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    fs.writeFile(DATA_PATH, JSON.stringify({ history }), (err) => {
+    fs.writeFile(DATA_PATH, JSON.stringify({ history, dms, identities }), (err) => {
       if (err) console.warn('[coms] Eroare la salvare:', err.message);
     });
   }, 1000);
 }
+
+// Canalele create din aplicatie se salveaza in config.json
+let configTimer = null;
+function saveConfig() {
+  clearTimeout(configTimer);
+  configTimer = setTimeout(() => {
+    let onDisk = {};
+    try {
+      onDisk = readJson(CONFIG_PATH);
+    } catch {}
+    onDisk.textChannels = config.textChannels;
+    onDisk.voiceChannels = config.voiceChannels;
+    fs.writeFile(CONFIG_PATH, JSON.stringify(onDisk, null, 2), (err) => {
+      if (err) console.warn('[coms] Nu am putut salva config.json:', err.message);
+    });
+  }, 500);
+}
+
+const nameKey = (n) => String(n).trim().toLowerCase();
+const dmKey = (a, b) => JSON.stringify([nameKey(a), nameKey(b)].sort());
+const dmMembers = (key) => JSON.parse(key);
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 // ---------- Stare ----------
 /** @type {Map<string, {id:string, ws:any, name:string, color:string, room:string|null, media:object, alive:boolean}>} */
@@ -83,7 +114,7 @@ function broadcast(msg, exceptId) {
   for (const c of clients.values()) if (c.id !== exceptId && c.ws.readyState === 1) c.ws.send(data);
 }
 function publicUser(c) {
-  return { id: c.id, name: c.name, color: c.color, room: c.room, media: c.media };
+  return { id: c.id, name: c.name, color: c.color, room: c.room, media: c.media, verified: !!c.verified };
 }
 function broadcastPresence() {
   broadcast({ t: 'users', users: [...clients.values()].map(publicUser) });
@@ -129,9 +160,16 @@ const filePathOf = (id) => path.join(UPLOAD_DIR, id + '.bin');
 /** token de fisiere -> client (valabil cat timp clientul e conectat) */
 const fileTokens = new Map();
 
-function postMessage(client, channel, extra) {
-  const m = { id: shortId(), authorId: client.id, author: client.name, color: client.color, text: '', ts: Date.now(), ...extra };
-  const list = history[channel];
+/** Toate listele de mesaje (canale + conversatii private) */
+function* allLists() {
+  yield* Object.values(history);
+  yield* Object.values(dms);
+}
+
+function newMessage(client, extra) {
+  return { id: shortId(), authorId: client.id, author: client.name, color: client.color, text: '', ts: Date.now(), ...extra };
+}
+function pushLimited(list, m) {
   list.push(m);
   if (list.length > config.historyLimit) {
     // Fisierele din mesajele vechi, scoase din istoric, se sterg de pe disc
@@ -140,7 +178,53 @@ function postMessage(client, channel, extra) {
     }
   }
   scheduleSave();
+}
+
+function postMessage(client, channel, extra) {
+  const m = newMessage(client, extra);
+  pushLimited(history[channel], m);
   broadcast({ t: 'chat', channel, msg: m });
+}
+
+/** Clientii conectati si verificati care poarta numele dat */
+function clientsNamed(name) {
+  const k = nameKey(name);
+  return [...clients.values()].filter((c) => c.verified && nameKey(c.name) === k);
+}
+
+function postDm(client, toName, extra) {
+  const key = dmKey(client.name, toName);
+  const m = newMessage(client, extra);
+  pushLimited((dms[key] = dms[key] || []), m);
+  const display = identities[nameKey(toName)]?.name || toName;
+  for (const c of clientsNamed(client.name)) send(c, { t: 'dm', with: display, msg: m });
+  if (nameKey(toName) !== nameKey(client.name)) for (const c of clientsNamed(toName)) send(c, { t: 'dm', with: client.name, msg: m });
+}
+
+/** Conversatiile private ale unei persoane, pentru mesajul de bun venit */
+function dmsFor(name) {
+  const k = nameKey(name);
+  const out = [];
+  for (const [key, messages] of Object.entries(dms)) {
+    const [a, b] = dmMembers(key);
+    if (a !== k && b !== k) continue;
+    const other = a === k ? b : a;
+    out.push({ with: identities[other]?.name || other, messages });
+  }
+  return out;
+}
+
+/** Unde e postat un fisier: { file, channel } sau { file, dm: cheie } */
+function findFile(id) {
+  for (const [channel, list] of Object.entries(history)) {
+    const m = list.find((x) => x.file?.id === id);
+    if (m) return { file: m.file, channel };
+  }
+  for (const [key, list] of Object.entries(dms)) {
+    const m = list.find((x) => x.file?.id === id);
+    if (m) return { file: m.file, dm: key };
+  }
+  return null;
 }
 
 /** Octeti rezervati de incarcarile in curs (ca doua incarcari simultane sa nu depaseasca limita) */
@@ -149,7 +233,7 @@ let pendingBytes = 0;
 /** Fisierele salvate, cu marimea si data mesajului lor (cele fara mesaj au data fisierului) */
 function storedFiles() {
   const msgTs = new Map();
-  for (const list of Object.values(history)) for (const m of list) if (m.file) msgTs.set(m.file.id, m.ts);
+  for (const list of allLists()) for (const m of list) if (m.file) msgTs.set(m.file.id, m.ts);
   const files = [];
   for (const f of fs.readdirSync(UPLOAD_DIR)) {
     if (!f.endsWith('.bin')) continue;
@@ -183,7 +267,7 @@ function makeRoom(needed) {
   }
   if (expired.length) {
     const set = new Set(expired);
-    for (const list of Object.values(history)) for (const m of list) if (m.file && set.has(m.file.id)) m.file.expired = true;
+    for (const list of allLists()) for (const m of list) if (m.file && set.has(m.file.id)) m.file.expired = true;
     scheduleSave();
     broadcast({ t: 'files-expired', ids: expired });
     console.log(`[coms] spatiu plin: am sters ${expired.length} fisiere vechi`);
@@ -211,7 +295,11 @@ function sendJson(res, status, obj) {
 function handleUpload(req, res, client) {
   const q = new URL(req.url, 'http://x').searchParams;
   const channel = q.get('channel');
-  if (!textIds.has(channel)) return sendJson(res, 400, { error: 'Canal invalid.' });
+  const dmTo = q.get('dm');
+  if (dmTo != null) {
+    if (!client.verified) return sendJson(res, 403, { error: 'Actualizează aplicația ca să trimiți mesaje private.' });
+    if (!identities[nameKey(dmTo)]) return sendJson(res, 400, { error: 'Persoana nu există pe server.' });
+  } else if (!textIds.has(channel)) return sendJson(res, 400, { error: 'Canal invalid.' });
   const maxBytes = Number(config.maxFileMB) * 1024 * 1024;
   const declared = Number(req.headers['content-length'] || 0);
   if (!declared) return sendJson(res, 411, { error: 'Fisier gol.' });
@@ -263,15 +351,30 @@ function handleUpload(req, res, client) {
       const type = String(q.get('type') || '').toLowerCase();
       const file = { id, name: cleanFileName(q.get('name')), size, type: INLINE_TYPES.has(type) ? type : '' };
       const text = String(q.get('text') || '').slice(0, 4000).trim();
-      console.log(`[coms] ${client.name} a trimis ${file.name} (${Math.round(size / 1024)} KB)`);
-      postMessage(client, channel, { text, file });
+      if (dmTo != null) {
+        console.log(`[coms] ${client.name} a trimis privat un fisier (${Math.round(size / 1024)} KB)`);
+        postDm(client, dmTo, { text, file });
+      } else {
+        if (!textIds.has(channel)) {
+          fs.unlink(filePathOf(id), () => {});
+          return sendJson(res, 410, { error: 'Canalul a fost șters.' });
+        }
+        console.log(`[coms] ${client.name} a trimis ${file.name} (${Math.round(size / 1024)} KB)`);
+        postMessage(client, channel, { text, file });
+      }
       sendJson(res, 200, { ok: true, id });
     });
   });
 }
 
-function handleDownload(req, res, id) {
+function handleDownload(req, res, id, client) {
   const p = filePathOf(id);
+  const found = findFile(id);
+  // Fisierele din conversatii private: doar pentru cei doi participanti
+  if (!found || (found.dm && !(client.verified && dmMembers(found.dm).includes(nameKey(client.name))))) {
+    res.writeHead(404);
+    return res.end('Not found');
+  }
   let st;
   try {
     st = fs.statSync(p);
@@ -279,12 +382,7 @@ function handleDownload(req, res, id) {
     res.writeHead(404);
     return res.end('Not found');
   }
-  // Cautam numele si tipul in istoric
-  let meta = null;
-  for (const list of Object.values(history)) {
-    meta = list.find((m) => m.file?.id === id)?.file;
-    if (meta) break;
-  }
+  const meta = found.file;
   const name = meta?.name || 'fisier';
   res.writeHead(200, {
     'Content-Type': meta?.type && INLINE_TYPES.has(meta.type) ? meta.type : 'application/octet-stream',
@@ -294,6 +392,70 @@ function handleDownload(req, res, id) {
     'Cache-Control': 'private, max-age=86400'
   });
   fs.createReadStream(p).pipe(res);
+}
+
+// ---------- Canale create din aplicatie ----------
+const MAX_CHANNELS = 30;
+function cleanChannelName(name, kind) {
+  let n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 32);
+  if (kind === 'text') n = n.toLowerCase().replace(/\s/g, '-');
+  return n;
+}
+function broadcastChannels() {
+  broadcast({ t: 'channels', textChannels: config.textChannels, voiceChannels: config.voiceChannels });
+}
+function handleChannelEdit(client, msg) {
+  const fail = (message) => send(client, { t: 'error', message });
+  const kind = msg.kind === 'voice' ? 'voice' : 'text';
+  if (msg.t === 'channel-create') {
+    const list = kind === 'voice' ? config.voiceChannels : config.textChannels;
+    if (list.length >= MAX_CHANNELS) return fail(`Pot exista maxim ${MAX_CHANNELS} canale de acest tip.`);
+    const name = cleanChannelName(msg.name, kind);
+    if (!name) return fail('Numele canalului nu poate fi gol.');
+    if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) return fail('Există deja un canal cu acest nume.');
+    const ch = { id: (kind === 'voice' ? 'v-' : 't-') + shortId(), name };
+    if (kind === 'voice') {
+      const limit = Math.max(0, Math.min(99, Math.floor(Number(msg.limit) || 0)));
+      if (limit) ch.limit = limit;
+      voiceIds.add(ch.id);
+    } else {
+      textIds.add(ch.id);
+      history[ch.id] = [];
+    }
+    list.push(ch);
+    console.log(`[coms] ${client.name} a creat canalul ${kind} "${name}"`);
+  } else {
+    const id = String(msg.id || '');
+    const isVoice = voiceIds.has(id);
+    if (!isVoice && !textIds.has(id)) return fail('Canalul nu există.');
+    const list = isVoice ? config.voiceChannels : config.textChannels;
+    const ch = list.find((c) => c.id === id);
+    if (msg.t === 'channel-update') {
+      const name = cleanChannelName(msg.name, isVoice ? 'voice' : 'text');
+      if (!name) return fail('Numele canalului nu poate fi gol.');
+      if (list.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) return fail('Există deja un canal cu acest nume.');
+      ch.name = name;
+      if (isVoice) {
+        const limit = Math.max(0, Math.min(99, Math.floor(Number(msg.limit) || 0)));
+        if (limit) ch.limit = limit;
+        else delete ch.limit;
+      }
+    } else {
+      if (list.length <= 1) return fail('Trebuie să rămână cel puțin un canal de acest tip.');
+      if (isVoice && rooms.get(id)?.size) return fail('Nu poți șterge o cameră în care sunt oameni.');
+      list.splice(list.indexOf(ch), 1);
+      if (isVoice) voiceIds.delete(id);
+      else {
+        textIds.delete(id);
+        for (const m of history[id] || []) if (m.file) fs.unlink(filePathOf(m.file.id), () => {});
+        delete history[id];
+        scheduleSave();
+      }
+      console.log(`[coms] ${client.name} a sters canalul "${ch.name}"`);
+    }
+  }
+  saveConfig();
+  broadcastChannels();
 }
 
 // ---------- Handler mesaje ----------
@@ -306,9 +468,28 @@ function handle(client, msg) {
       postMessage(client, msg.channel, { text });
       break;
     }
+    case 'dm': {
+      if (!client.verified) return send(client, { t: 'error', message: 'Actualizează aplicația ca să trimiți mesaje private.' });
+      const to = String(msg.to || '');
+      if (!identities[nameKey(to)]) return send(client, { t: 'error', message: 'Persoana nu există pe server.' });
+      const text = String(msg.text || '').slice(0, 4000).trim();
+      if (!text) return;
+      postDm(client, to, { text });
+      break;
+    }
+    case 'channel-create':
+    case 'channel-update':
+    case 'channel-delete':
+      handleChannelEdit(client, msg);
+      break;
     case 'join': {
       const roomId = String(msg.room || '');
       if (voiceIds.has(roomId)) {
+        const ch = config.voiceChannels.find((c) => c.id === roomId);
+        const inside = rooms.get(roomId)?.size || 0;
+        if (ch?.limit && inside >= ch.limit && client.room !== roomId) {
+          return send(client, { t: 'error', message: `Camera „${ch.name}” e plină (maxim ${ch.limit}).` });
+        }
         joinRoom(client, roomId);
       } else if (roomId.startsWith('dm-') && (rooms.get(roomId)?.size || roomInvites.get(roomId)?.has(client.id))) {
         const inv = roomInvites.get(roomId);
@@ -412,7 +593,7 @@ const httpServer = http.createServer((req, res) => {
     if (!client) return sendJson(res, 401, { error: 'Neautentificat.' });
     if (req.method === 'POST' && req.url.startsWith('/upload?')) return handleUpload(req, res, client);
     const id = req.url.slice('/files/'.length).split('?')[0];
-    if (req.method === 'GET' && FILE_ID_RE.test(id)) return handleDownload(req, res, id);
+    if (req.method === 'GET' && FILE_ID_RE.test(id)) return handleDownload(req, res, id, client);
     return sendJson(res, 404, { error: 'Not found' });
   }
   if (req.url === '/health') {
@@ -547,9 +728,25 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify({ t: 'auth-failed', message: 'Parola serverului este gresita.' }));
         return ws.close();
       }
+      let name = String(msg.name || '').trim().slice(0, 32) || 'Anonim';
+      // Numele revendicate se pot folosi doar cu cheia lor secreta
+      const claim = identities[nameKey(name)];
+      const secret = typeof msg.identity === 'string' && /^[a-f0-9]{64}$/.test(msg.identity) ? msg.identity : null;
+      if (claim && claim.hash !== (secret && sha256(secret))) {
+        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'name-taken', message: `Numele „${claim.name}” e deja folosit de altcineva pe acest server. Alege alt nume.` }));
+        return ws.close();
+      }
+      let verified = false;
+      if (secret) {
+        if (!claim) {
+          identities[nameKey(name)] = { name, hash: sha256(secret) };
+          scheduleSave();
+          console.log(`[coms] numele "${name}" a fost revendicat`);
+        } else name = claim.name; // aceeasi scriere ca la prima revendicare
+        verified = true;
+      }
       clearTimeout(helloTimer);
       authFails.delete(ip);
-      const name = String(msg.name || '').trim().slice(0, 32) || 'Anonim';
       client = {
         id: shortId(),
         ws,
@@ -559,6 +756,7 @@ wss.on('connection', (ws, req) => {
         media: { muted: false, deafened: false, camera: false, screen: false },
         alive: true
       };
+      client.verified = verified;
       client.fileToken = crypto.randomBytes(24).toString('hex');
       fileTokens.set(client.fileToken, client);
       clients.set(client.id, client);
@@ -572,6 +770,8 @@ wss.on('connection', (ws, req) => {
         textChannels: config.textChannels,
         voiceChannels: config.voiceChannels,
         history,
+        verified,
+        dms: verified ? dmsFor(name) : [],
         users: [...clients.values()].map(publicUser)
       });
       broadcastPresence();
