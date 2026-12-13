@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ro">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,27 +9,27 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Ecran de conectare -->
+  <!-- Sign-in screen -->
   <div id="login" class="login">
     <form id="login-form" class="login-card" autocomplete="off">
       <div class="login-logo">C</div>
       <h1>Coms</h1>
-      <p class="muted">Conectează-te la serverul tău.</p>
-      <label>Nume afișat
-        <input id="login-name" maxlength="32" required placeholder="ex. Leo" />
+      <p class="muted">Connect to your server.</p>
+      <label>Display name
+        <input id="login-name" maxlength="32" required placeholder="e.g. Leo" />
       </label>
-      <label>Adresa serverului
+      <label>Server address
         <input id="login-server" required placeholder="ws://192.168.1.10:3000" />
       </label>
-      <label>Parola serverului <span class="muted">(opțional)</span>
-        <input id="login-password" type="password" placeholder="lasă gol dacă nu are" />
+      <label>Server password <span class="muted">(optional)</span>
+        <input id="login-password" type="password" placeholder="leave empty if it has none" />
       </label>
       <div id="login-error" class="login-error"></div>
-      <button type="submit" class="btn primary wide" id="login-btn">Conectează-te</button>
+      <button type="submit" class="btn primary wide" id="login-btn">Connect</button>
     </form>
   </div>
 
-  <!-- Aplicatia -->
+  <!-- The app -->
   <div id="app" class="app hidden">
     <nav class="rail">
       <div class="rail-icon active" id="server-icon" title="Server">C</div>
@@ -39,9 +39,9 @@
     <aside class="sidebar">
       <header class="sidebar-header" id="server-name">Coms</header>
       <div class="channels">
-        <div class="cat cat-row">Canale text<button class="cat-add" id="add-text" title="Creează un canal text">+</button></div>
+        <div class="cat cat-row">Text channels<button class="cat-add" id="add-text" title="Create a text channel">+</button></div>
         <div id="text-channels"></div>
-        <div class="cat cat-row">Canale vocale<button class="cat-add" id="add-voice" title="Creează o cameră vocală">+</button></div>
+        <div class="cat cat-row">Voice rooms<button class="cat-add" id="add-voice" title="Create a voice room">+</button></div>
         <div id="voice-channels"></div>
         <div id="dm-section"></div>
         <div id="dm-list-section"></div>
@@ -49,15 +49,15 @@
 
       <div id="voice-panel" class="voice-panel hidden">
         <div class="vp-top">
-          <div class="vp-info" id="vp-info" title="Deschide apelul">
-            <div class="vp-status" id="vp-status">Conectat la voce</div>
+          <div class="vp-info" id="vp-info" title="Open the call">
+            <div class="vp-status" id="vp-status">Voice connected</div>
             <div class="vp-room" id="vp-room"></div>
           </div>
-          <button class="icon-btn" id="vp-leave" title="Deconectare"></button>
+          <button class="icon-btn" id="vp-leave" title="Disconnect"></button>
         </div>
         <div class="vp-actions">
-          <button class="vp-btn" id="vp-camera" title="Cameră"></button>
-          <button class="vp-btn" id="vp-screen" title="Partajează ecranul"></button>
+          <button class="vp-btn" id="vp-camera" title="Camera"></button>
+          <button class="vp-btn" id="vp-screen" title="Share your screen"></button>
         </div>
       </div>
 
@@ -67,9 +67,9 @@
           <div class="up-name" id="me-name"></div>
           <div class="up-status" id="me-status">Online</div>
         </div>
-        <button class="icon-btn" id="btn-mute" title="Dezactivează microfonul"></button>
-        <button class="icon-btn" id="btn-deafen" title="Dezactivează sunetul"></button>
-        <button class="icon-btn" id="btn-settings" title="Setări"></button>
+        <button class="icon-btn" id="btn-mute" title="Mute"></button>
+        <button class="icon-btn" id="btn-deafen" title="Deafen"></button>
+        <button class="icon-btn" id="btn-settings" title="Settings"></button>
       </div>
     </aside>
 
@@ -78,9 +78,9 @@
         <span class="mh-icon" id="mh-icon">#</span>
         <span class="mh-title" id="mh-title"></span>
         <div class="mh-actions">
-          <button class="icon-btn hidden" id="btn-back-call" title="Înapoi la apel"></button>
-          <button class="icon-btn" id="btn-chat-mute" title="Pune pe mute"></button>
-          <button class="icon-btn" id="btn-members" title="Membri"></button>
+          <button class="icon-btn hidden" id="btn-back-call" title="Back to the call"></button>
+          <button class="icon-btn" id="btn-chat-mute" title="Mute"></button>
+          <button class="icon-btn" id="btn-members" title="Members"></button>
         </div>
       </header>
 
@@ -89,23 +89,23 @@
         <div id="uploads" class="uploads"></div>
         <form id="composer" class="composer" autocomplete="off">
           <div class="composer-box">
-            <button type="button" id="btn-attach" class="attach-btn" title="Trimite un fișier"></button>
-            <input id="msg-input" maxlength="4000" placeholder="Trimite un mesaj" />
+            <button type="button" id="btn-attach" class="attach-btn" title="Send a file"></button>
+            <input id="msg-input" maxlength="4000" placeholder="Send a message" />
           </div>
           <input type="file" id="file-input" multiple hidden />
         </form>
-        <div id="drop-overlay" class="drop-overlay hidden"><div>Lasă fișierele aici ca să le trimiți</div></div>
+        <div id="drop-overlay" class="drop-overlay hidden"><div>Drop files here to send them</div></div>
       </section>
 
       <section id="call-view" class="call-view hidden">
         <div id="call-banner" class="call-banner hidden"></div>
         <div id="tiles" class="tiles"></div>
         <div class="call-controls">
-          <button class="cc-btn" id="cc-camera" title="Cameră"></button>
-          <button class="cc-btn" id="cc-screen" title="Partajează ecranul"></button>
-          <button class="cc-btn" id="cc-mute" title="Microfon"></button>
-          <button class="cc-btn" id="cc-deafen" title="Sunet"></button>
-          <button class="cc-btn danger" id="cc-leave" title="Închide"></button>
+          <button class="cc-btn" id="cc-camera" title="Camera"></button>
+          <button class="cc-btn" id="cc-screen" title="Share your screen"></button>
+          <button class="cc-btn" id="cc-mute" title="Microphone"></button>
+          <button class="cc-btn" id="cc-deafen" title="Sound"></button>
+          <button class="cc-btn danger" id="cc-leave" title="Hang up"></button>
         </div>
       </section>
     </main>
@@ -116,7 +116,7 @@
     </aside>
   </div>
 
-  <div id="conn-banner" class="conn-banner hidden">Conexiunea s-a pierdut. Reconectare…</div>
+  <div id="conn-banner" class="conn-banner hidden">Connection lost. Reconnecting…</div>
   <div id="modal-root"></div>
   <div id="popover-root"></div>
   <div id="toasts" class="toasts"></div>

@@ -1,22 +1,22 @@
-# Coms – chat și apeluri pentru grupuri mici, pe serverul tău
+# Coms – chat and calls for small groups, on your own server
 
-Chat text, apeluri vocale/video 1-la-1, apeluri de grup (canale vocale) și partajare ecran.
-Merge pe **Windows** și **Linux** (aplicație desktop Electron) și, bonus, direct din browser.
+Text chat, direct messages, file sharing, 1-on-1 voice/video calls, group calls (voice rooms) and screen sharing.
+Runs on **Windows** and **Linux** (Electron desktop app) and, as a bonus, straight from the browser.
 
 ```
 coms/
-├── server/    ← serverul (Node.js): chat, prezență, semnalizare WebRTC
-└── client/    ← aplicația desktop (Electron)
+├── server/    ← the server (Node.js): chat, presence, files, WebRTC signaling
+└── client/    ← the desktop app (Electron)
 ```
 
-Vocea, video-ul și ecranul merg **direct între participanți** (peer-to-peer, WebRTC).
-Serverul doar îi pune în legătură și ține chatul. De aceea e nevoie de foarte puține resurse pe server.
+Voice, video and screen sharing go **directly between participants** (peer-to-peer, WebRTC).
+The server only connects them and keeps the chat, so it needs very few resources.
 
 ---
 
-## 1. Pornește serverul
+## 1. Start the server
 
-Ai nevoie de [Node.js](https://nodejs.org) 18+ pe calculatorul/VPS-ul care ține serverul.
+You need [Node.js](https://nodejs.org) 18+ on the computer/VPS that hosts the server.
 
 ```powershell
 cd server
@@ -24,81 +24,100 @@ npm install
 npm start
 ```
 
-Serverul ascultă pe portul **3000**. La prima pornire creează `server/config.json`, unde poți schimba:
+The server listens on port **3000**. On first start it creates `server/config.json`, where you can change:
 
-| Câmp | Ce face |
+| Field | What it does |
 |---|---|
-| `port` | portul (implicit 3000) |
-| `password` | parolă pentru a intra pe server (gol = fără parolă) |
-| `serverName` | numele afișat în aplicație |
-| `textChannels` / `voiceChannels` | lista de canale (`id` + `name`) |
+| `port` | the port (default 3000) |
+| `password` | password needed to join the server (empty = no password) |
+| `serverName` | the name shown in the app |
+| `admins` | administrators, by name, e.g. `["Leo"]` (see below) |
+| `textChannels` / `voiceChannels` | the channel lists (`id` + `name`); can also be edited from the app |
+| `maxFileMB` / `maxStorageMB` | max size of one file / total storage for files |
 
-Mesajele se salvează în `server/data.json` (ultimele 300 per canal).
+Messages are saved in `server/data.json` (the last 300 per channel), files in `server/uploads/`.
+When the file storage is full, the oldest files are deleted to make room (the messages stay, marked as expired).
 
-### Ca prietenii să se poată conecta din alte rețele
-- **Pe un VPS** (recomandat): rulează serverul acolo și deschide portul 3000 în firewall.
-- **De acasă**: fă port forwarding pe router pentru portul 3000 (TCP) către PC-ul tău și dă-le IP-ul tău public.
-- Pe Linux îl poți ține pornit permanent cu `pm2` sau un serviciu systemd.
+### Letting friends connect from other networks
+- **On a VPS** (recommended): run the server there and open port 3000 in the firewall.
+- **From home**: forward port 3000 (TCP) on your router to your PC and give them your public IP,
+  or use a tunnel/VPN instead of opening a port.
+- On Linux you can keep it running with `pm2` or a systemd service.
 
-## 2. Aplicația desktop
+### Administration
+Put your name in `admins` in `config.json` and restart the server. The name must be claimed by your app
+(it is claimed automatically the first time you connect with version 1.1+).
+In the app you then get **Settings → Server administration**:
+- everyone who has ever joined the server, online and offline, with the last time and address they connected from;
+- **Disconnect**, **Block** (by name, by app and optionally by address), **Unblock**, **Remove from the list**;
+- **Change the server password**;
+- an alert when someone joins for the first time.
+
+## 2. The desktop app
+
+Download it from [Releases](https://github.com/exnic/coms/releases).
 
 ### Windows
-În `client/dist/` sunt deja construite:
-- `Coms Setup 1.0.0.exe` – installer
-- `Coms 1.0.0.exe` – versiune portabilă (fără instalare)
+- `Coms-Setup-<version>.exe` – installer (**recommended: it updates itself**)
+- `Coms-Portable-<version>.exe` – portable version (no installation, no automatic updates)
 
-Windows SmartScreen poate avertiza („aplicație nesemnată”) → *More info → Run anyway*.
+Windows SmartScreen may warn about an unsigned app → *More info → Run anyway*.
 
-### Linux – fără terminal
-Pentru utilizator sunt două variante, ambele doar cu click:
+### Linux – no terminal needed
+- **`Coms-<version>.AppImage`** (any distro, **updates itself**): has everything inside, installs nothing.
+  Right-click → *Properties → Permissions →* tick "Allow executing as program", then double-click.
+  On first start it adds itself to the applications menu, with an icon.
+- **`coms_<version>_amd64.deb`** (Ubuntu/Debian/Mint): double-click → App Center / Software Manager opens → *Install*.
+  Dependencies are installed automatically.
+- **`Coms-<version>-x86_64.flatpak`** (**Bazzite**, SteamOS, Fedora Silverblue/Kinoite and other "immutable" systems,
+  but works on any Linux with Flatpak): double-click → **Discover** (or GNOME Software) opens → *Install*.
+  The base it needs (Electron BaseApp) is downloaded automatically from Flathub.
+  The `.deb` does not work at all on these systems.
 
-- **`Coms-1.0.0.AppImage`** (orice distro): are tot ce îi trebuie înăuntru, nu instalează nimic.
-  Click dreapta → *Properties → Permissions →* bifează „Allow executing as program”, apoi dublu-click.
-  La prima pornire se adaugă singur în meniul de aplicații, cu iconiță.
-- **`coms_1.0.0_amd64.deb`** (Ubuntu/Debian/Mint): dublu-click → se deschide App Center / Software Manager → *Install*.
-  Dependențele se instalează automat.
-- **`Coms-…-x86_64.flatpak`** (**Bazzite**, SteamOS, Fedora Silverblue/Kinoite și alte sisteme „imutabile”,
-  dar merge pe orice Linux cu Flatpak): dublu-click → se deschide **Discover** (sau GNOME Software) → *Install*.
-  Baza de care are nevoie (Electron BaseApp) se descarcă automat de pe Flathub.
-  Pe aceste sisteme `.deb` nu merge deloc.
+### Automatic updates
+The installed Windows version and the AppImage check GitHub Releases at startup and every 4 hours,
+download new versions in the background and offer **Restart now** (or install when you close the app).
+You can also check from **Settings → App → Check for updates**.
 
-**De unde iei fișierele:** pachetele Linux nu se pot construi pe Windows. Varianta fără terminal:
-pune proiectul pe GitHub, iar `.github/workflows/build.yml` le construiește automat pe serverele GitHub
-(tab-ul *Actions → Build Coms → Run workflow*, apoi descarci `coms-linux` de la *Artifacts*).
-Alternativ, pe un calculator cu Linux: `cd client && npm install && npm run dist:linux`.
+### Building
+The Linux packages cannot be built on Windows. `.github/workflows/build.yml` builds everything automatically on GitHub
+(*Actions → Build Coms → Run workflow*, or on every `v*` tag).
+On a Linux computer: `cd client && npm install && npm run dist:linux`.
 
-### Rulare din sursă (pentru dezvoltare)
+### Running from source (development)
 ```powershell
 cd client
 npm install
 npm start
 ```
 
-### Din browser
-Serverul servește și versiunea web: deschide `http://IP-SERVER:3000`.
-Atenție: browserele permit microfon/cameră doar pe `https://` sau `localhost`, așa că pentru acces de la distanță din browser ai nevoie de HTTPS (ex. un reverse proxy Caddy/nginx). Aplicația desktop nu are această limitare.
+### From the browser
+The server also serves the web version: open `http://SERVER-IP:3000`.
+Note: browsers only allow the microphone/camera on `https://` or `localhost`, so for remote access from a browser
+you need HTTPS (e.g. a Caddy/nginx reverse proxy). The desktop app does not have this limitation.
 
-## 3. Folosire
+## 3. Using it
 
-1. La pornire scrii **numele** și **adresa serverului**, ex. `ws://203.0.113.5:3000` (cu HTTPS: `wss://domeniu.ro`).
-2. **Canale text** (`# general`) – chat, cu link-uri, `**bold**`, `*italic*`, `` `cod` ``.
-3. **Canale vocale** (🔊 Lounge) – click și ești în apelul de grup.
-4. **Apel privat** – în lista de membri din dreapta, butonul 📞 (sau click pe nume → *Apelează*). În timpul unui apel privat, același buton *adaugă* încă o persoană în apel.
-5. În apel: microfon, căști (deafen), cameră, **partajare ecran** (alegi ecranul/fereastra, calitatea până la 1080p60/1440p și, pe Windows, sunetul sistemului).
-6. Click pe un tile = îl mărești; dublu-click sau butonul din colț = ecran complet.
-7. Click dreapta pe cineva din apel = volum individual.
-8. Scurtături: `Ctrl+Shift+M` mute, `Ctrl+Shift+D` deafen. `F12` = DevTools.
+1. On start you enter your **name**, the **server address**, e.g. `ws://203.0.113.5:3000` (with HTTPS: `wss://example.com`), and the password, if any.
+2. **Text channels** (`# general`) – chat with links, `**bold**`, `*italic*`, `` `code` ``, mentions (`@name`, `@everyone`) and files (button, paste or drag and drop).
+3. **Direct messages** – click someone → *Send message*.
+4. **Voice rooms** (🔊 Lounge) – click and you are in the group call. Create, rename or delete channels and rooms with **+** and the edit button.
+5. **Private call** – the 📞 button in the member list on the right (or click a name → *Call*). During a private call the same button *adds* another person.
+6. In a call: microphone, deafen, camera, **screen sharing** (pick a screen/window, quality up to 1080p60/1440p and, on Windows, system sound).
+7. Click a person: individual volume (0–200%) and *Mute for me*.
+8. Click your name in the bottom-left corner: status (**Online / Away / Do not disturb**) and muting notifications. The bell at the top mutes a single conversation.
+9. Shortcuts: `Ctrl+Shift+M` mute, `Ctrl+Shift+D` deafen. `F12` = DevTools.
 
-Setările (⚙️ jos-stânga): microfon, difuzoare, cameră, suprimare zgomot, test microfon, server TURN.
+Settings (⚙️ bottom-left): microphone, speakers, camera, noise suppression, mic test, notifications, TURN server.
 
-## Limitări de știut
+## Limitations
 
-- **Grupuri mici**: fiecare participant trimite media la fiecare alt participant (mesh). Merge bine până la ~6–8 persoane cu voce; cu mulți cu camera/ecran pornit simultan crește consumul de upload.
-- **NAT strict**: în ~10–15% din rețele (unele rețele mobile/corporate) conexiunea directă eșuează. Soluția: un server **TURN** (ex. [coturn](https://github.com/coturn/coturn) pe același VPS), apoi îl pui în Setări → Rețea.
-- **Sunetul la screen share** se poate captura doar pe Windows; pe Linux se partajează doar imaginea.
-- **Linux Wayland**: partajarea ecranului trece prin dialogul de sistem (PipeWire/xdg-desktop-portal). Pe X11 merge selectorul aplicației.
-- Fără conturi: oricine știe adresa (și parola, dacă ai pus una) poate intra. Pune o parolă în `config.json` dacă serverul e public.
+- **Small groups**: every participant sends media to every other participant (mesh). Works well up to ~6–8 people on voice; with many cameras/screens on at once, upload usage grows.
+- **Strict NAT**: in ~10–15% of networks (some mobile/corporate networks) the direct connection fails. The fix: a **TURN** server (e.g. [coturn](https://github.com/coturn/coturn) on the same VPS), then add it in Settings → Network.
+- **Screen share audio** can only be captured on Windows; on Linux only the picture is shared.
+- **Linux Wayland**: screen sharing goes through the system dialog (PipeWire/xdg-desktop-portal). On X11 the app's own picker is used.
+- Anyone who knows the address (and the password, if you set one) can join. Set a password in `config.json` if the server is public, and keep an eye on the administration panel.
 
-## Notă
+## Note
 
-Coms este un proiect independent. Nu este afiliat, sponsorizat sau aprobat de Discord Inc., Slack, TeamSpeak ori alți producători de aplicații de comunicare. Toate numele de produse menționate aparțin proprietarilor lor.
+Coms is an independent project. It is not affiliated with, sponsored or endorsed by Discord Inc., Slack, TeamSpeak or any other maker of communication apps. All product names mentioned belong to their respective owners.

@@ -1,8 +1,8 @@
-// Coms – logica clientului (UI, chat, WebRTC)
+// Coms – client logic (UI, chat, WebRTC)
 'use strict';
 
 /* ============================================================
- * Utilitare
+ * Utilities
  * ============================================================ */
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -79,15 +79,15 @@ function toast(text, type = '') {
 function fmtTime(ts) {
   const d = new Date(ts);
   const now = new Date();
-  const hm = d.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === now.toDateString()) return `Azi la ${hm}`;
+  const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return `Today at ${hm}`;
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `Ieri la ${hm}`;
-  return `${d.toLocaleDateString('ro-RO')} ${hm}`;
+  if (d.toDateString() === y.toDateString()) return `Yesterday at ${hm}`;
+  return `${d.toLocaleDateString('en-GB')} ${hm}`;
 }
 function fmtShort(ts) {
-  return new Date(ts).toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+  return new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
 function formatText(text) {
@@ -103,7 +103,7 @@ function formatText(text) {
 }
 
 /* ============================================================
- * Setari
+ * Settings
  * ============================================================ */
 const DEFAULT_SETTINGS = {
   name: '',
@@ -119,14 +119,14 @@ const DEFAULT_SETTINGS = {
   turnPass: '',
   volumes: {},
   localMutes: {},
-  // Cheie secreta generata o singura data: dovedeste serverului ca numele e al tau
-  // (necesara pentru mesajele private).
+  // Secret key generated once: proves to the server that the name is yours
+  // (needed for direct messages).
   identity: '',
   notify: 'all', // all | mentions | off
   notifySound: true,
   status: 'online', // online | away | dnd
-  notifyMuteUntil: 0, // 0 = activ, -1 = pana le repornesc, altfel timestamp
-  mutedChats: {} // id conversatie -> pana cand (-1 = permanent)
+  notifyMuteUntil: 0, // 0 = active, -1 = until turned back on, otherwise a timestamp
+  mutedChats: {} // conversation id -> until when (-1 = forever)
 };
 function loadSettings() {
   try {
@@ -147,7 +147,7 @@ const QUALITIES = {
 };
 
 /* ============================================================
- * Stare
+ * State
  * ============================================================ */
 const S = {
   settings: loadSettings(),
@@ -179,7 +179,7 @@ const S = {
   focusKey: null,
 
   verified: false,
-  dms: new Map(), // nume mic -> { name, messages }
+  dms: new Map(), // lowercase name -> { name, messages }
 
   incoming: null, // {room, from, fromName, close, timer}
   outgoing: new Map() // userId -> timer
@@ -188,7 +188,7 @@ const S = {
 const isElectron = !!window.coms?.isElectron;
 
 /* ============================================================
- * Sunete (generate cu WebAudio, fara fisiere)
+ * Sounds (generated with WebAudio, no files)
  * ============================================================ */
 let audioCtx = null;
 function ctx() {
@@ -235,7 +235,7 @@ function stopRing() {
 }
 
 /* ============================================================
- * Conexiune la server
+ * Server connection
  * ============================================================ */
 function normalizeUrl(u) {
   u = String(u || '').trim();
@@ -258,7 +258,7 @@ function connect() {
   try {
     ws = new WebSocket(normalizeUrl(S.settings.server));
   } catch (e) {
-    loginError('Adresa serverului nu este validă.');
+    loginError('The server address is not valid.');
     return;
   }
   S.ws = ws;
@@ -281,7 +281,7 @@ function connect() {
     closeIncoming();
     if (S.manualClose) return;
     if (!S.welcomed) {
-      loginError('Nu m-am putut conecta la server. Verifică adresa și dacă serverul rulează.');
+      loginError('Could not connect to the server. Check the address and that the server is running.');
       showLogin();
       return;
     }
@@ -331,7 +331,7 @@ function onMessage(msg) {
     case 'auth-failed':
       S.manualClose = true;
       S.welcomed = false;
-      loginError(msg.message || 'Autentificare eșuată.');
+      loginError(msg.message || 'Sign-in failed.');
       showLogin();
       break;
     case 'users': {
@@ -385,7 +385,7 @@ function onMessage(msg) {
     case 'room-joined': {
       if (S.room && S.room !== msg.room) closeAllPeers();
       S.room = msg.room;
-      for (const id of msg.peers) getPeer(id); // noi initiem conexiunile catre cei deja prezenti
+      for (const id of msg.peers) getPeer(id); // we open the connections to those already present
       sounds.join();
       setView('call');
       sendMedia();
@@ -423,7 +423,7 @@ function onMessage(msg) {
           const u = S.users.get(msg.to);
           send({ t: 'call-cancel', room: msg.room, to: msg.to });
           S.outgoing.delete(msg.to);
-          toast(`${u?.name || 'Utilizatorul'} nu a răspuns.`);
+          toast(`${u?.name || 'The user'} did not answer.`);
           if (S.outgoing.size === 0 && roomMembers().length <= 1) leaveCall();
           updateRinging();
         }, 35000)
@@ -436,7 +436,7 @@ function onMessage(msg) {
       const u = S.users.get(msg.by);
       clearTimeout(S.outgoing.get(msg.by));
       S.outgoing.delete(msg.by);
-      toast(`${u?.name || 'Utilizatorul'} a respins apelul.`);
+      toast(`${u?.name || 'The user'} declined the call.`);
       if (S.outgoing.size === 0 && roomMembers().length <= 1) leaveCall();
       updateRinging();
       break;
@@ -445,17 +445,17 @@ function onMessage(msg) {
       if (S.incoming && S.incoming.room === msg.room) {
         closeIncoming();
         const u = S.users.get(msg.by);
-        toast(`Apel ratat de la ${u?.name || 'cineva'}.`);
+        toast(`Missed call from ${u?.name || 'someone'}.`);
       }
       break;
     case 'call-ended':
       if (msg.room === S.room && S.outgoing.size === 0) {
-        toast('Apelul s-a încheiat.');
+        toast('The call has ended.');
         leaveCall();
       }
       break;
     case 'error':
-      toast(msg.message || 'Eroare', 'error');
+      toast(msg.message || 'Error', 'error');
       break;
     case 'members':
       S.members = msg.members || [];
@@ -476,11 +476,11 @@ function onMessage(msg) {
 }
 
 /* ============================================================
- * Helperi pentru utilizatori / camere
+ * User / room helpers
  * ============================================================ */
 const me = () => S.users.get(S.me) || { id: S.me, name: S.settings.name, color: '#0f9b8e', media: {} };
 
-/* ---------- Identitate si conversatii (canale + mesaje private) ---------- */
+/* ---------- Identity and conversations (channels + direct messages) ---------- */
 function myIdentity() {
   if (!/^[a-f0-9]{64}$/.test(S.settings.identity || '')) {
     const b = new Uint8Array(32);
@@ -508,9 +508,9 @@ function* allChatLists() {
   yield* Object.values(S.history);
   for (const d of S.dms.values()) yield d.messages;
 }
-/* ---------- Mesaje necitite (se tin minte intre porniri, per server) ---------- */
-S.lastRead = {}; // id conversatie -> timestamp ultimului mesaj citit
-S.divider = null; // { id, ts } linia "Mesaje noi"
+/* ---------- Unread messages (remembered across restarts, per server) ---------- */
+S.lastRead = {}; // conversation id -> timestamp of the last read message
+S.divider = null; // { id, ts } the "New messages" line
 const readKey = () => 'coms-read:' + normalizeUrl(S.settings.server);
 function loadRead() {
   try {
@@ -541,11 +541,11 @@ function lastTs(id) {
   const l = chatList(id);
   return l.length ? l[l.length - 1].ts : 0;
 }
-/** La prima conectare pe un server, tot ce exista deja e considerat citit */
+/** On the first connection to a server, everything already there counts as read */
 function initRead() {
   const first = localStorage.getItem(readKey()) === null;
   loadRead();
-  // Doar la prima conectare pe acest server; conversatiile aparute ulterior raman necitite
+  // Only on the first connection to this server; conversations that appear later stay unread
   if (first) {
     for (const id of allChatIds()) S.lastRead[id] = lastTs(id);
     localStorage.setItem(readKey(), JSON.stringify(S.lastRead));
@@ -576,7 +576,7 @@ function markRead(id) {
 function unreadBadge(id) {
   const { count, mentions } = unreadInfo(id);
   if (!count || chatMuted(id)) return null;
-  // DM: numarul tuturor mesajelor; canal: numarul mentiunilor (altfel doar textul ingrosat)
+  // DM: count of all messages; channel: count of mentions (otherwise just bold text)
   const n = isDm(id) ? count : mentions;
   return n ? h('span', { class: 'badge', title: `${count} necitite` }, n > 99 ? '99+' : String(n)) : null;
 }
@@ -598,7 +598,7 @@ function updateUnreadUI() {
     window.coms.setBadge(important, important ? badgeImage(important) : '');
   }
 }
-/** Bulina rosie cu numar, pentru iconita din bara de activitati (Windows) */
+/** Red badge with a number, for the taskbar icon (Windows) */
 function badgeImage(n) {
   const c = document.createElement('canvas');
   c.width = c.height = 32;
@@ -615,18 +615,18 @@ function badgeImage(n) {
   return c.toDataURL('image/png');
 }
 
-/* ---------- Status (online / plecat / nu deranjati) si mute ---------- */
+/* ---------- Status (online / away / do not disturb) and mute ---------- */
 const STATUS = {
   online: { label: 'Online', color: 'var(--green)' },
-  away: { label: 'Plecat', color: '#f5a524' },
-  dnd: { label: 'Nu deranjați', color: '#e5484d' }
+  away: { label: 'Away', color: '#f5a524' },
+  dnd: { label: 'Do not disturb', color: '#e5484d' }
 };
 const MUTE_FOR = [
-  ['15 minute', 15 * 60e3],
-  ['1 oră', 60 * 60e3],
-  ['8 ore', 8 * 60 * 60e3],
-  ['24 de ore', 24 * 60 * 60e3],
-  ['Până le repornesc', -1]
+  ['15 minutes', 15 * 60e3],
+  ['1 hour', 60 * 60e3],
+  ['8 hours', 8 * 60 * 60e3],
+  ['24 hours', 24 * 60 * 60e3],
+  ['Until I turn it back on', -1]
 ];
 let autoAway = false;
 const myStatus = () => (S.settings.status === 'online' && autoAway ? 'away' : S.settings.status || 'online');
@@ -637,10 +637,10 @@ function chatMuted(id) {
   return activeUntil((S.settings.mutedChats || {})[id] || 0);
 }
 function untilText(u) {
-  if (u === -1) return 'până le repornești';
+  if (u === -1) return 'until you turn it back on';
   const d = new Date(u);
   const sameDay = d.toDateString() === new Date().toDateString();
-  return 'până ' + (sameDay ? 'la ' : `pe ${d.toLocaleDateString('ro-RO', { day: 'numeric', month: 'short' })} la `) + d.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+  return 'until ' + (sameDay ? '' : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, `) + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 function sendStatus() {
   send({ t: 'status', status: myStatus() });
@@ -656,7 +656,7 @@ function muteNotifications(ms) {
   S.settings.notifyMuteUntil = ms === 0 ? 0 : ms === -1 ? -1 : Date.now() + ms;
   saveSettings();
   renderUserPanel();
-  toast(ms === 0 ? 'Notificările au fost repornite.' : `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}.`);
+  toast(ms === 0 ? 'Notifications are back on.' : `Notifications muted ${untilText(S.settings.notifyMuteUntil)}.`);
 }
 function muteChat(id, ms) {
   const m = (S.settings.mutedChats = { ...(S.settings.mutedChats || {}) });
@@ -666,7 +666,7 @@ function muteChat(id, ms) {
   renderHeader();
   updateUnreadUI();
 }
-/** Meniu mic sub/langa un element */
+/** Small menu below/next to an element */
 function popMenu(anchor, items, { above = false } = {}) {
   closePopover();
   const menu = h(
@@ -715,12 +715,12 @@ function openStatusMenu(e) {
         label: v.label,
         dot: v.color,
         active: S.settings.status === k || (!S.settings.status && k === 'online'),
-        hint: k === 'away' ? 'Apari plecat. Se pune și singur după 10 minute fără activitate.' : k === 'dnd' ? 'Fără notificări, sunete sau sonerie la apeluri.' : null,
+        hint: k === 'away' ? 'You appear away. Also set automatically after 10 minutes of inactivity.' : k === 'dnd' ? 'No notifications, sounds or ringing for calls.' : null,
         run: () => setStatus(k)
       })),
       '-',
-      { title: muted ? `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}` : 'Pune notificările pe mute' },
-      ...(muted ? [{ label: 'Repornește notificările', run: () => muteNotifications(0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteNotifications(ms) })))
+      { title: muted ? `Notifications muted ${untilText(S.settings.notifyMuteUntil)}` : 'Mute notifications' },
+      ...(muted ? [{ label: 'Turn notifications back on', run: () => muteNotifications(0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteNotifications(ms) })))
     ],
     { above: true }
   );
@@ -730,11 +730,11 @@ function openChatMuteMenu(e) {
   if (!chatExists(id)) return;
   const name = isDm(id) ? chatTitle(id) : '#' + chatTitle(id);
   popMenu(e.currentTarget, [
-    { title: chatMuted(id) ? `${name} e pe mute ${untilText(S.settings.mutedChats[id])}` : `Pune ${name} pe mute` },
-    ...(chatMuted(id) ? [{ label: 'Scoate de pe mute', run: () => muteChat(id, 0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteChat(id, ms) })))
+    { title: chatMuted(id) ? `${name} is muted ${untilText(S.settings.mutedChats[id])}` : `Mute ${name}` },
+    ...(chatMuted(id) ? [{ label: 'Unmute', run: () => muteChat(id, 0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteChat(id, ms) })))
   ]);
 }
-// Plecat automat dupa 10 minute fara activitate (in aplicatie: tot calculatorul; in browser: pagina)
+// Automatically away after 10 minutes of inactivity (desktop app: the whole computer; browser: the page)
 let lastActivity = Date.now();
 for (const ev of ['mousemove', 'keydown', 'mousedown', 'wheel']) addEventListener(ev, () => (lastActivity = Date.now()), { passive: true, capture: true });
 setInterval(async () => {
@@ -745,7 +745,7 @@ setInterval(async () => {
     autoAway = now;
     if (S.ws?.readyState === 1) sendStatus();
   }
-  // Expirarea mute-urilor temporare
+  // Expire temporary mutes
   const m = S.settings.mutedChats || {};
   let changed = false;
   for (const [k, u] of Object.entries(m)) if (!activeUntil(u)) (delete m[k], (changed = true));
@@ -758,7 +758,7 @@ setInterval(async () => {
   }
 }, 30000);
 
-/* ---------- Notificari ---------- */
+/* ---------- Notifications ---------- */
 function askNotifyPermission() {
   if (!('Notification' in window) || Notification.permission !== 'default') return;
   Notification.requestPermission().catch(() => {});
@@ -773,7 +773,7 @@ function onIncomingMessage(id, m) {
   if (S.settings.notifySound !== false) sounds.message();
   window.coms?.attention?.();
   if (appFocused() || !('Notification' in window) || Notification.permission !== 'granted') return;
-  const title = isDm(id) ? m.author : `${m.author} în #${chatTitle(id)}`;
+  const title = isDm(id) ? m.author : `${m.author} in #${chatTitle(id)}`;
   const body = (m.text || (m.file ? `📎 ${m.file.name}` : '')).slice(0, 200);
   try {
     const n = new Notification(title, { body, tag: id, silent: true });
@@ -789,7 +789,7 @@ window.addEventListener('focus', () => S.view === 'chat' && markRead(S.currentTe
 document.addEventListener('visibilitychange', () => !document.hidden && S.view === 'chat' && markRead(S.currentText));
 
 function openDm(name) {
-  if (!S.verified) return toast('Serverul nu suportă încă mesaje private.', 'error');
+  if (!S.verified) return toast('This server does not support direct messages yet.', 'error');
   const k = nameKey(name);
   if (!S.dms.has(k)) S.dms.set(k, { name, messages: [] });
   openText('dm:' + k);
@@ -807,11 +807,11 @@ function roomName(room) {
   const others = roomMembers(room).filter((u) => u.id !== S.me).map((u) => u.name);
   const pending = [...S.outgoing.keys()].map((id) => S.users.get(id)?.name).filter(Boolean);
   const names = [...new Set([...others, ...pending])];
-  return names.length ? `Apel privat cu ${names.join(', ')}` : 'Apel privat';
+  return names.length ? `Private call with ${names.join(', ')}` : 'Private call';
 }
 
 /* ============================================================
- * Media locala
+ * Local media
  * ============================================================ */
 async function ensureMic() {
   if (S.micStream) return true;
@@ -827,11 +827,11 @@ async function ensureMic() {
     });
   } catch (e) {
     try {
-      // Dispozitivul salvat poate sa nu mai existe; incercam cel implicit
+      // The saved device may no longer exist; try the default one
       S.micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     } catch (e2) {
       console.warn('mic error', e2);
-      toast('Nu am acces la microfon. Intri în apel fără microfon.', 'error');
+      toast('No access to the microphone. Joining the call without a microphone.', 'error');
       S.micStream = null;
       return false;
     }
@@ -925,7 +925,7 @@ async function toggleCamera() {
       });
     } catch (e) {
       console.warn(e);
-      toast('Nu am putut porni camera.', 'error');
+      toast('Could not start the camera.', 'error');
       return;
     }
     sendMedia();
@@ -959,7 +959,7 @@ async function startScreenShare({ sourceId, audio, quality }) {
   } catch (e) {
     if (e.name !== 'NotAllowedError' && e.name !== 'AbortError') {
       console.warn(e);
-      toast('Nu am putut porni partajarea ecranului.', 'error');
+      toast('Could not start screen sharing.', 'error');
     }
     return;
   }
@@ -1020,7 +1020,7 @@ function safe(fn) {
 }
 
 /* ============================================================
- * WebRTC – conexiuni peer-to-peer ("perfect negotiation")
+ * WebRTC – peer-to-peer connections ("perfect negotiation")
  * ============================================================ */
 function iceServers() {
   const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -1074,7 +1074,7 @@ function getPeer(id) {
     if (pc.iceConnectionState === 'failed') pc.restartIce();
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'failed') toast(`Conexiunea cu ${S.users.get(id)?.name || 'un participant'} a eșuat (NAT). Încearcă un server TURN.`, 'error');
+    if (pc.connectionState === 'failed') toast(`The connection with ${S.users.get(id)?.name || 'a participant'} failed (NAT). Try a TURN server.`, 'error');
     renderCall();
   };
   pc.ontrack = ({ track, streams }) => {
@@ -1104,7 +1104,7 @@ function getPeer(id) {
     renderCall();
   };
 
-  // Adaugam ce transmitem noi
+  // Add what we are sending
   if (S.micStream) {
     const t = S.micStream.getAudioTracks()[0];
     if (t) p.senders.mic = pc.addTrack(t, S.micStream);
@@ -1160,9 +1160,9 @@ async function handleSignal(p, { description, candidate }) {
   }
 }
 
-// Sunetul fiecarei persoane trece printr-un GainNode, ca volumul sa poata
-// depasi 100% (pana la 200%). Elementul <audio> cu stream-ul original ramane
-// atasat (mut), altfel Chromium nu porneste fluxul audio WebRTC.
+// Each person's audio goes through a GainNode so the volume can
+// go above 100% (up to 200%). The <audio> element with the original stream stays
+// attached (muted), otherwise Chromium does not start the WebRTC audio flow.
 function attachAudio(p, stream) {
   if (p.audioEls.has(stream.id)) return;
   const keep = new Audio();
@@ -1180,7 +1180,7 @@ function attachAudio(p, stream) {
     src.connect(gain).connect(dest);
     a.srcObject = dest.stream;
   } catch {
-    a.srcObject = stream; // fallback: volum maxim 100%
+    a.srcObject = stream; // fallback: max volume 100%
   }
   a._gain = gain;
   a._keep = keep;
@@ -1288,7 +1288,7 @@ function updateRinging() {
 }
 
 /* ============================================================
- * Detectare vorbire (inel verde)
+ * Speech detection (green ring)
  * ============================================================ */
 const watchers = new Map();
 function watchSpeaking(id, stream) {
@@ -1339,7 +1339,7 @@ function updateSpeakingUI() {
 }
 
 /* ============================================================
- * Randare UI
+ * UI rendering
  * ============================================================ */
 function renderAll() {
   $('#server-name').textContent = S.serverName;
@@ -1364,7 +1364,7 @@ function renderSidebar() {
 function editButton(kind, c) {
   return h('span', {
     class: 'ch-edit',
-    title: 'Editează',
+    title: 'Edit',
     html: icon('gear'),
     onclick: (e) => {
       e.stopPropagation();
@@ -1399,7 +1399,7 @@ function renderDmList() {
   const online = new Set([...S.users.values()].map((u) => nameKey(u.name)));
   const convs = [...S.dms.entries()].sort((a, b) => (b[1].messages.at(-1)?.ts || 0) - (a[1].messages.at(-1)?.ts || 0));
   box.replaceChildren(
-    h('div', { class: 'cat' }, 'Mesaje private'),
+    h('div', { class: 'cat' }, 'Direct messages'),
     ...convs.map(([k, d]) => {
       const id = 'dm:' + k;
       const u = [...S.users.values()].find((x) => nameKey(x.name) === k);
@@ -1423,7 +1423,7 @@ function renderDmList() {
   );
 }
 
-/* ---------- Creare / editare canale ---------- */
+/* ---------- Create / edit channels ---------- */
 function openChannelDialog(kind, ch = null) {
   const isVoice = kind === 'voice';
   const nameIn = h('input', { value: ch?.name || '', maxlength: 32, placeholder: isVoice ? 'ex. Jocuri' : 'ex. poze' });
@@ -1431,14 +1431,14 @@ function openChannelDialog(kind, ch = null) {
   const err = h('div', { class: 'login-error' });
   const save = () => {
     const name = nameIn.value.trim();
-    if (!name) return (err.textContent = 'Scrie un nume.');
+    if (!name) return (err.textContent = 'Enter a name.');
     if (ch) send({ t: 'channel-update', id: ch.id, name, limit: Number(limitIn.value) || 0 });
     else send({ t: 'channel-create', kind, name, limit: Number(limitIn.value) || 0 });
     close();
   };
   const del = () => {
-    const what = isVoice ? `camera „${ch.name}”` : `canalul #${ch.name} și toate mesajele și fișierele din el`;
-    if (!confirm(`Sigur ștergi ${what}?`)) return;
+    const what = isVoice ? `the room "${ch.name}"` : `the channel #${ch.name} and all its messages and files`;
+    if (!confirm(`Delete ${what}?`)) return;
     send({ t: 'channel-delete', id: ch.id });
     close();
   };
@@ -1446,21 +1446,21 @@ function openChannelDialog(kind, ch = null) {
   const modal = h(
     'div',
     { class: 'modal' },
-    h('div', { class: 'modal-head' }, ch ? (isVoice ? 'Editează camera' : 'Editează canalul') : isVoice ? 'Cameră vocală nouă' : 'Canal text nou'),
+    h('div', { class: 'modal-head' }, ch ? (isVoice ? 'Edit room' : 'Edit channel') : isVoice ? 'New voice room' : 'New text channel'),
     h(
       'div',
       { class: 'modal-body' },
-      h('label', {}, 'Nume', nameIn),
-      isVoice ? h('label', {}, h('span', {}, 'Limită de persoane ', h('span', { class: 'muted' }, '(0 = fără limită)')), limitIn) : null,
+      h('label', {}, 'Name', nameIn),
+      isVoice ? h('label', {}, h('span', {}, 'User limit ', h('span', { class: 'muted' }, '(0 = no limit)')), limitIn) : null,
       err
     ),
     h(
       'div',
       { class: 'modal-foot' },
-      ch ? h('button', { class: 'btn danger', onclick: del }, 'Șterge') : null,
+      ch ? h('button', { class: 'btn danger', onclick: del }, 'Delete') : null,
       h('div', { class: 'spacer' }),
-      h('button', { class: 'btn ghost', onclick: () => close() }, 'Renunță'),
-      h('button', { class: 'btn primary', onclick: save }, ch ? 'Salvează' : 'Creează')
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: save }, ch ? 'Save' : 'Create')
     )
   );
   const close = openModal(modal);
@@ -1471,7 +1471,7 @@ function voiceUserRow(u) {
   const icons = h('span', { class: 'vu-icons' });
   if (u.media?.screen) icons.append(h('span', { class: 'live-badge' }, 'LIVE'));
   if (u.media?.camera) icons.insertAdjacentHTML('beforeend', icon('camera'));
-  if (u.id !== S.me && isLocallyMuted(u.id)) icons.append(h('span', { class: 'local-muted', title: 'Dezactivat pentru tine', html: icon('speaker', { off: true }) }));
+  if (u.id !== S.me && isLocallyMuted(u.id)) icons.append(h('span', { class: 'local-muted', title: 'Muted for you', html: icon('speaker', { off: true }) }));
   if (u.media?.deafened) icons.insertAdjacentHTML('beforeend', icon('headphones-off'));
   else if (u.media?.muted) icons.insertAdjacentHTML('beforeend', icon('mic-off'));
   const row = h('div', { class: 'voice-user', oncontextmenu: (e) => userPopover(e, u.id), onclick: (e) => userPopover(e, u.id) }, avatar(u, 'sm'), h('span', { class: 'vu-name' }, u.name), icons);
@@ -1493,7 +1493,7 @@ function renderVoiceChannels() {
         },
         h('span', { class: 'ch-icon', html: icon('speaker') }),
         h('span', { class: 'ch-name' }, c.name),
-        c.limit ? h('span', { class: 'ch-limit', title: 'Persoane / limită' }, `${members.length}/${c.limit}`) : null,
+        c.limit ? h('span', { class: 'ch-limit', title: 'People / limit' }, `${members.length}/${c.limit}`) : null,
         editButton('voice', c)
       )
     );
@@ -1503,7 +1503,7 @@ function renderVoiceChannels() {
   dm.replaceChildren();
   if (S.room?.startsWith('dm-')) {
     dm.append(
-      h('div', { class: 'cat' }, 'Apel privat'),
+      h('div', { class: 'cat' }, 'Private call'),
       h(
         'div',
         { class: `channel ${S.view === 'call' ? 'active' : ''}`, onclick: () => setView('call') },
@@ -1523,7 +1523,7 @@ function renderVoicePanel() {
   const connecting = [...S.peers.values()].some(
     (p) => p.pc.getTransceivers().length > 0 && ['new', 'connecting'].includes(p.pc.connectionState)
   );
-  $('#vp-status').textContent = connecting ? 'Se conectează…' : 'Conectat la voce';
+  $('#vp-status').textContent = connecting ? 'Connecting…' : 'Voice connected';
   $('#vp-status').style.color = connecting ? '#f5a524' : '';
   $('#vp-room').textContent = `${roomName(S.room)} / ${S.serverName}`;
   $('#vp-camera').classList.toggle('on', !!S.camStream);
@@ -1535,11 +1535,11 @@ function renderUserPanel() {
   $('#me-avatar-wrap').replaceChildren(avatar(m, 'md', true));
   $('#me-name').textContent = m.name || S.settings.name;
   const st = myStatus();
-  let text = S.room ? 'În apel' : STATUS[st].label;
-  if (st === 'away' && autoAway && S.settings.status === 'online') text = 'Plecat (inactiv)';
+  let text = S.room ? 'In a call' : STATUS[st].label;
+  if (st === 'away' && autoAway && S.settings.status === 'online') text = 'Away (idle)';
   if (notifyMuted() && st !== 'dnd') text += ' · 🔕';
   $('#me-status').textContent = text;
-  $('#me-status').title = notifyMuted() ? `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}` : '';
+  $('#me-status').title = notifyMuted() ? `Notifications muted ${untilText(S.settings.notifyMuteUntil)}` : '';
 }
 
 function renderControls() {
@@ -1553,8 +1553,8 @@ function renderControls() {
   }
   $('#btn-mute').innerHTML = icon(micOff ? 'mic-off' : 'mic');
   $('#btn-deafen').innerHTML = icon(S.deafened ? 'headphones-off' : 'headphones');
-  $('#btn-mute').title = micOff ? 'Activează microfonul' : 'Dezactivează microfonul';
-  $('#btn-deafen').title = S.deafened ? 'Activează sunetul' : 'Dezactivează sunetul';
+  $('#btn-mute').title = micOff ? 'Unmute' : 'Mute';
+  $('#btn-deafen').title = S.deafened ? 'Undeafen' : 'Deafen';
 
   $('#cc-mute').innerHTML = icon(micOff ? 'mic-off' : 'mic');
   $('#cc-mute').className = `cc-btn ${micOff ? 'off' : ''}`;
@@ -1564,7 +1564,7 @@ function renderControls() {
   $('#cc-camera').className = `cc-btn ${S.camStream ? 'on' : ''}`;
   $('#cc-screen').innerHTML = icon('screen');
   $('#cc-screen').className = `cc-btn ${S.screenStream ? 'on' : ''}`;
-  $('#cc-screen').title = S.screenStream ? 'Oprește partajarea' : 'Partajează ecranul';
+  $('#cc-screen').title = S.screenStream ? 'Stop sharing' : 'Share your screen';
   renderVoicePanel();
 }
 
@@ -1583,24 +1583,24 @@ function renderHeader() {
   mb.classList.toggle('hidden', !!inCall || !chatExists(S.currentText));
   mb.classList.toggle('on', muted);
   mb.innerHTML = icon(muted ? 'bell-off' : 'bell');
-  mb.title = muted ? `Pe mute ${untilText(S.settings.mutedChats[S.currentText])}` : 'Pune conversația pe mute';
+  mb.title = muted ? `Muted ${untilText(S.settings.mutedChats[S.currentText])}` : 'Mute this conversation';
 }
 
 function renderMembers() {
   $('#members').classList.toggle('hidden', !S.showMembers);
   const users = [...S.users.values()].sort((a, b) => a.name.localeCompare(b.name));
-  $('#members-title').textContent = `Conectați · ${users.length}`;
+  $('#members-title').textContent = `Online · ${users.length}`;
   $('#member-list').replaceChildren(
     ...users.map((u) => {
       let sub = '';
       const st = u.id === S.me ? myStatus() : u.status || 'online';
-      if (u.room) sub = S.voiceChannels.find((c) => c.id === u.room) ? `🔊 ${S.voiceChannels.find((c) => c.id === u.room).name}` : '📞 În apel privat';
+      if (u.room) sub = S.voiceChannels.find((c) => c.id === u.room) ? `🔊 ${S.voiceChannels.find((c) => c.id === u.room).name}` : '📞 In a private call';
       else if (st !== 'online') sub = STATUS[st].label;
       const callBtn =
         u.id !== S.me
           ? h('button', {
               class: 'icon-btn m-call',
-              title: S.room?.startsWith('dm-') ? 'Adaugă în apel' : 'Apelează',
+              title: S.room?.startsWith('dm-') ? 'Add to call' : 'Call',
               html: icon('phone'),
               onclick: (e) => {
                 e.stopPropagation();
@@ -1612,7 +1612,7 @@ function renderMembers() {
         'div',
         { class: 'member', onclick: (e) => userPopover(e, u.id), oncontextmenu: (e) => userPopover(e, u.id) },
         avatar(u, 'md', true),
-        h('div', { class: 'm-names' }, h('div', { class: 'm-name', style: { color: u.id === S.me ? 'var(--text-strong)' : '' } }, u.name + (u.id === S.me ? ' (tu)' : '')), sub ? h('div', { class: 'm-sub' }, sub) : null),
+        h('div', { class: 'm-names' }, h('div', { class: 'm-name', style: { color: u.id === S.me ? 'var(--text-strong)' : '' } }, u.name + (u.id === S.me ? ' (you)' : '')), sub ? h('div', { class: 'm-sub' }, sub) : null),
         callBtn
       );
     }),
@@ -1630,17 +1630,17 @@ function offlineSection() {
         'div',
         { class: 'member offline', onclick: (e) => offlinePopover(e, m), oncontextmenu: (e) => offlinePopover(e, m) },
         h('div', { class: 'avatar md', style: { background: m.color || '#46525f' } }, initials(m.name), h('span', { class: 'status-dot st-offline', title: 'Offline' })),
-        h('div', { class: 'm-names' }, h('div', { class: 'm-name' }, m.name), h('div', { class: 'm-sub' }, `văzut ${fmtAgo(m.lastSeen)}`))
+        h('div', { class: 'm-names' }, h('div', { class: 'm-name' }, m.name), h('div', { class: 'm-sub' }, `seen ${fmtAgo(m.lastSeen)}`))
       )
     )
   ];
 }
-// "vazut acum X" se actualizeaza singur
+// "seen X ago" refreshes by itself
 setInterval(() => S.showMembers && S.members?.length && renderMembers(), 60000);
 
 /* ---------- Chat ---------- */
 function openText(id) {
-  // Linia "Mesaje noi" apare deasupra primului mesaj necitit
+  // The "New messages" line goes above the first unread message
   S.divider = unreadInfo(id).count ? { id, ts: S.lastRead[id] ?? 0 } : null;
   S.currentText = id;
   setView('chat');
@@ -1660,7 +1660,7 @@ function setView(view) {
   renderCall();
 }
 
-/* ---------- Fisiere ---------- */
+/* ---------- Files ---------- */
 function httpBase() {
   return normalizeUrl(S.settings.server)
     .replace(/^ws/i, 'http')
@@ -1676,7 +1676,7 @@ const blobCache = new Map(); // file id -> Promise<objectURL>
 function fileBlobUrl(file) {
   if (!blobCache.has(file.id)) {
     const p = fetch(`${httpBase()}/files/${file.id}`, { headers: { 'X-Coms-Token': S.fileToken || '' } }).then(async (r) => {
-      if (!r.ok) throw new Error(r.status === 404 ? 'Fișierul nu mai există pe server.' : 'Nu am putut descărca fișierul.');
+      if (!r.ok) throw new Error(r.status === 404 ? 'The file no longer exists on the server.' : 'Could not download the file.');
       return URL.createObjectURL(await r.blob());
     });
     p.catch(() => blobCache.delete(file.id));
@@ -1686,7 +1686,7 @@ function fileBlobUrl(file) {
 }
 async function downloadFile(file) {
   try {
-    toast(`Se descarcă ${file.name}…`);
+    toast(`Downloading ${file.name}…`);
     const url = await fileBlobUrl(file);
     const a = h('a', { href: url, download: file.name });
     document.body.append(a);
@@ -1704,7 +1704,7 @@ function openLightbox(file, url) {
     h(
       'div',
       { class: 'lb-actions' },
-      h('button', { class: 'btn primary', onclick: (e) => (e.stopPropagation(), downloadFile(file)) }, 'Descarcă')
+      h('button', { class: 'btn primary', onclick: (e) => (e.stopPropagation(), downloadFile(file)) }, 'Download')
     )
   );
   document.body.append(box);
@@ -1712,7 +1712,7 @@ function openLightbox(file, url) {
 function expiredCard(file) {
   return h(
     'div',
-    { class: 'file-card expired', title: 'Fișierul a fost șters de pe server ca să facă loc fișierelor noi.' },
+    { class: 'file-card expired', title: 'The file was deleted from the server to make room for newer files.' },
     h('div', { class: 'file-icon', html: icon('file') }),
     h('div', { class: 'file-info' }, h('div', { class: 'file-name' }, file.name), h('div', { class: 'file-size' }, `${fmtSize(file.size)} · expirat`))
   );
@@ -1747,7 +1747,7 @@ function fileCard(file) {
       h('div', { class: 'file-name', title: file.name, onclick: () => downloadFile(file) }, file.name),
       h('div', { class: 'file-size' }, fmtSize(file.size))
     ),
-    h('button', { class: 'icon-btn', title: 'Descarcă', html: icon('download'), onclick: () => downloadFile(file) })
+    h('button', { class: 'icon-btn', title: 'Download', html: icon('download'), onclick: () => downloadFile(file) })
   );
 }
 function messageContent(m) {
@@ -1755,14 +1755,14 @@ function messageContent(m) {
 }
 
 function uploadFiles(files) {
-  if (!S.currentText || !S.fileToken) return toast('Serverul nu acceptă fișiere (actualizează serverul).', 'error');
+  if (!S.currentText || !S.fileToken) return toast('This server does not accept files (update the server).', 'error');
   for (const f of files) {
     if (S.maxFileMB && f.size > S.maxFileMB * 1024 * 1024) {
-      toast(`${f.name} e prea mare (maxim ${S.maxFileMB} MB).`, 'error');
+      toast(`${f.name} is too large (max ${S.maxFileMB} MB).`, 'error');
       continue;
     }
     if (!f.size) {
-      toast(`${f.name} e gol sau e un folder.`, 'error');
+      toast(`${f.name} is empty or is a folder.`, 'error');
       continue;
     }
     uploadOne(f, S.currentText);
@@ -1772,11 +1772,11 @@ function uploadOne(file, channel) {
   const bar = h('div');
   const status = h('span', { class: 'muted' }, '0%');
   const xhr = new XMLHttpRequest();
-  const cancel = h('button', { type: 'button', onclick: () => xhr.abort() }, 'Anulează');
+  const cancel = h('button', { type: 'button', onclick: () => xhr.abort() }, 'Cancel');
   const row = h(
     'div',
     { class: 'upload-row' },
-    h('div', { class: 'top' }, h('span', { class: 'name' }, `Se trimite ${file.name} · ${fmtSize(file.size)}`), h('span', {}, status, ' ', cancel)),
+    h('div', { class: 'top' }, h('span', { class: 'name' }, `Sending ${file.name} · ${fmtSize(file.size)}`), h('span', {}, status, ' ', cancel)),
     h('div', { class: 'bar' }, bar)
   );
   $('#uploads').append(row);
@@ -1793,18 +1793,18 @@ function uploadOne(file, channel) {
   const fail = (text) => {
     row.classList.add('error');
     status.textContent = text;
-    cancel.textContent = 'Închide';
+    cancel.textContent = 'Close';
     cancel.onclick = () => row.remove();
   };
   xhr.onload = () => {
     if (xhr.status === 200) return row.remove();
-    let err = 'Eroare la trimitere.';
+    let err = 'Upload failed.';
     try {
       err = JSON.parse(xhr.responseText).error || err;
     } catch {}
     fail(err);
   };
-  xhr.onerror = () => fail('Conexiunea a căzut.');
+  xhr.onerror = () => fail('The connection dropped.');
   xhr.onabort = () => row.remove();
   xhr.send(file);
 }
@@ -1837,8 +1837,8 @@ function renderMessages() {
   const list = chatList(id);
   const nodes = [
     isDm(id)
-      ? h('div', { class: 'msg-empty' }, h('h2', {}, title), h('div', { class: 'muted' }, `Începutul conversației private cu ${title}. Doar voi doi vedeți aceste mesaje.`))
-      : h('div', { class: 'msg-empty' }, h('h2', {}, `#${title}`), h('div', { class: 'muted' }, `Aici apar mesajele din #${title}. Scrie primul ceva!`))
+      ? h('div', { class: 'msg-empty' }, h('h2', {}, title), h('div', { class: 'muted' }, `This is the start of your private conversation with ${title}. Only the two of you can see these messages.`))
+      : h('div', { class: 'msg-empty' }, h('h2', {}, `#${title}`), h('div', { class: 'muted' }, `Messages in #${title} show up here. Be the first to write something!`))
   ];
   let dividerEl = null;
   list.forEach((m, i) => {
@@ -1851,19 +1851,19 @@ function renderMessages() {
   box.replaceChildren(...nodes);
   if (dividerEl) dividerEl.scrollIntoView({ block: 'center' });
   else box.scrollTop = box.scrollHeight;
-  $('#msg-input').placeholder = isDm(id) ? `Trimite un mesaj lui ${title}` : `Trimite un mesaj în #${title}`;
+  $('#msg-input').placeholder = isDm(id) ? `Message ${title}` : `Message #${title}`;
   if (appFocused()) markRead(id);
   else updateUnreadUI();
 }
 
 function newDivider() {
-  return h('div', { class: 'new-divider' }, h('span', {}, 'Mesaje noi'));
+  return h('div', { class: 'new-divider' }, h('span', {}, 'New messages'));
 }
 
 function appendMessage(m, prev) {
   const box = $('#messages');
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-  // Fereastra nu e in fata: marcam de unde incep mesajele noi
+  // The window is not focused: mark where the new messages start
   let startNew = false;
   if (!isMine(m) && !appFocused() && !box.querySelector('.new-divider')) {
     S.divider = { id: S.currentText, ts: S.lastRead[S.currentText] ?? 0 };
@@ -1874,7 +1874,7 @@ function appendMessage(m, prev) {
   if (nearBottom || isMine(m)) box.scrollTop = box.scrollHeight;
 }
 
-/* ---------- Apel: tile-uri video ---------- */
+/* ---------- Call: video tiles ---------- */
 const tileEls = new Map();
 
 function findRemoteStream(uid, streamId) {
@@ -1905,8 +1905,8 @@ function makeTile(d) {
   const av = avatar(d.user, 'xl');
   av.classList.add('t-avatar');
   const label = h('div', { class: 't-label' });
-  const wait = h('div', { class: 't-wait hidden' }, 'Se încarcă ecranul…');
-  const fs = h('button', { class: 't-fs', title: 'Ecran complet', html: icon('fullscreen') });
+  const wait = h('div', { class: 't-wait hidden' }, 'Loading screen…');
+  const fs = h('button', { class: 't-fs', title: 'Full screen', html: icon('fullscreen') });
   const el = h('div', { class: `tile ${d.kind === 'user' ? 'cam' : 'screen'}` }, video, av, wait, label, fs);
   el.addEventListener('click', () => {
     S.focusKey = S.focusKey === d.key ? null : d.key;
@@ -1941,7 +1941,7 @@ function updateTile(t, d) {
   t.wait.classList.toggle('hidden', hasVideo || d.kind !== 'screen');
   if (d.kind === 'user') t.el.dataset.speakId = d.user.id;
   const muted = d.isMe ? S.muted || S.deafened : d.user.media?.muted || d.user.media?.deafened;
-  const name = d.kind === 'screen' ? `${d.user.name} — ecran` : d.user.name + (d.isMe ? ' (tu)' : '');
+  const name = d.kind === 'screen' ? `${d.user.name} — screen` : d.user.name + (d.isMe ? ' (you)' : '');
   t.label.innerHTML = '';
   t.label.append(h('span', {}, name));
   if (d.kind === 'user' && muted) t.label.insertAdjacentHTML('beforeend', icon(d.user.media?.deafened || (d.isMe && S.deafened) ? 'headphones-off' : 'mic-off'));
@@ -1958,11 +1958,11 @@ function renderCall() {
     return;
   }
 
-  // Banner "Se suna..."
+  // "Calling..." banner
   const banner = $('#call-banner');
   if (S.outgoing.size && roomMembers().length <= 1) {
     const names = [...S.outgoing.keys()].map((id) => S.users.get(id)?.name || '…').join(', ');
-    banner.replaceChildren(h('span', {}, `Se sună ${names}…`));
+    banner.replaceChildren(h('span', {}, `Calling ${names}…`));
     banner.classList.remove('hidden');
   } else banner.classList.add('hidden');
 
@@ -2016,13 +2016,13 @@ function renderCall() {
       })
     );
   }
-  // video-urile isi pierd redarea cand sunt mutate in DOM
+  // videos stop playing when they are moved in the DOM
   for (const t of tileEls.values()) if (t.video.srcObject && t.video.paused) t.video.play().catch(() => {});
   updateSpeakingUI();
 }
 
 /* ============================================================
- * Popover utilizator (apel, volum)
+ * User popover (call, volume)
  * ============================================================ */
 let popClose = null;
 function userPopover(e, uid) {
@@ -2031,14 +2031,14 @@ function userPopover(e, uid) {
   closePopover();
   const u = S.users.get(uid);
   if (!u) return;
-  const pop = h('div', { class: 'popover' }, h('div', { class: 'p-head' }, avatar(u, 'md'), u.name + (uid === S.me ? ' (tu)' : '')));
+  const pop = h('div', { class: 'popover' }, h('div', { class: 'p-head' }, avatar(u, 'md'), u.name + (uid === S.me ? ' (you)' : '')));
   if (uid !== S.me && S.admin) pop.append(...adminItems(u.name, true), h('div', { class: 'p-sep' }));
   if (uid !== S.me) {
     if (S.verified && u.verified) {
       pop.append(
         h('button', {
           class: 'p-item',
-          html: `${icon('chat')}<span>Trimite mesaj</span>`,
+          html: `${icon('chat')}<span>Send message</span>`,
           onclick: () => {
             closePopover();
             openDm(u.name);
@@ -2049,7 +2049,7 @@ function userPopover(e, uid) {
     pop.append(
       h('button', {
         class: 'p-item',
-        html: `${icon('phone')}<span>${S.room?.startsWith('dm-') ? 'Adaugă în apel' : 'Apelează'}</span>`,
+        html: `${icon('phone')}<span>${S.room?.startsWith('dm-') ? 'Add to call' : 'Call'}</span>`,
         onclick: () => {
           closePopover();
           callUser(uid);
@@ -2057,7 +2057,7 @@ function userPopover(e, uid) {
       }),
       h('div', { class: 'p-sep' })
     );
-    // Volum (pana la 200%) si dezactivare doar pentru mine; se tin minte dupa nume
+    // Volume (up to 200%) and mute just for me; remembered by name
     const val = Math.round(userVolume(uid) * 100);
     const num = h('span', {}, `${val}%`);
     const range = h('input', { type: 'range', min: 0, max: 200, step: 5, value: val });
@@ -2074,11 +2074,11 @@ function userPopover(e, uid) {
     muteChk.checked = isLocallyMuted(uid);
     muteChk.addEventListener('change', () => setLocalMute(uid, muteChk.checked));
     pop.append(
-      h('div', { class: 'p-vol', title: 'Dublu-click pe bară: înapoi la 100%' }, h('div', { class: 'p-vol-row' }, h('span', {}, 'Volum'), num), range),
-      h('label', { class: 'p-check' }, muteChk, h('span', {}, 'Dezactivează pentru mine'))
+      h('div', { class: 'p-vol', title: 'Double-click the slider: back to 100%' }, h('div', { class: 'p-vol-row' }, h('span', {}, 'Volume'), num), range),
+      h('label', { class: 'p-check' }, muteChk, h('span', {}, 'Mute for me'))
     );
   } else {
-    pop.append(h('button', { class: 'p-item', html: `${icon('gear')}<span>Setări</span>`, onclick: () => (closePopover(), openSettings()) }));
+    pop.append(h('button', { class: 'p-item', html: `${icon('gear')}<span>Settings</span>`, onclick: () => (closePopover(), openSettings()) }));
   }
   $('#popover-root').append(pop);
   const r = pop.getBoundingClientRect();
@@ -2101,21 +2101,21 @@ function closePopover() {
 }
 
 /* ============================================================
- * Modale
+ * Modals
  * ============================================================ */
 /* ============================================================
- * Membri offline + administrare server
+ * Offline members + server administration
  * ============================================================ */
 function fmtAgo(ts) {
-  if (!ts) return 'niciodată';
+  if (!ts) return 'never';
   const s = Math.max(0, (Date.now() - ts) / 1000);
-  if (s < 60) return 'chiar acum';
-  if (s < 3600) return `acum ${Math.floor(s / 60)} min`;
-  if (s < 86400) return `acum ${Math.floor(s / 3600)} h`;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   const d = Math.floor(s / 86400);
-  return d === 1 ? 'ieri' : d < 30 ? `acum ${d} zile` : new Date(ts).toLocaleDateString('ro-RO');
+  return d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : new Date(ts).toLocaleDateString('en-GB');
 }
-const fmtDate = (ts) => (ts ? new Date(ts).toLocaleString('ro-RO', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const fmtDate = (ts) => (ts ? new Date(ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 function onlineKeys() {
   return new Set([...S.users.values()].map((u) => nameKey(u.name)));
 }
@@ -2130,12 +2130,12 @@ function offlinePopover(e, m) {
   const pop = h(
     'div',
     { class: 'popover' },
-    h('div', { class: 'p-head' }, avatar({ name: m.name, color: m.color }, 'md'), h('div', {}, m.name, h('div', { class: 'p-sub' }, `Offline · văzut ${fmtAgo(m.lastSeen)}`)))
+    h('div', { class: 'p-head' }, avatar({ name: m.name, color: m.color }, 'md'), h('div', {}, m.name, h('div', { class: 'p-sub' }, `Offline · seen ${fmtAgo(m.lastSeen)}`)))
   );
   if (S.verified && nameKey(m.name) !== myNameKey())
-    pop.append(h('button', { class: 'p-item', html: `${icon('chat')}<span>Trimite mesaj</span>`, onclick: () => (closePopover(), openDm(m.name)) }));
+    pop.append(h('button', { class: 'p-item', html: `${icon('chat')}<span>Send message</span>`, onclick: () => (closePopover(), openDm(m.name)) }));
   if (S.admin && nameKey(m.name) !== myNameKey()) pop.append(...adminItems(m.name, false));
-  if (pop.children.length === 1) pop.append(h('div', { class: 'p-sub', style: { padding: '4px 8px' } }, 'Nu e conectat acum.'));
+  if (pop.children.length === 1) pop.append(h('div', { class: 'p-sub', style: { padding: '4px 8px' } }, 'Not connected right now.'));
   $('#popover-root').append(pop);
   const r = pop.getBoundingClientRect();
   pop.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
@@ -2147,24 +2147,24 @@ function offlinePopover(e, m) {
     pop.remove();
   };
 }
-/** Actiunile administratorului pentru o persoana */
+/** The administrator's actions for a person */
 function adminItems(name, online) {
   const items = [];
   if (online)
     items.push(
       h('button', {
         class: 'p-item',
-        html: `${icon('hangup')}<span>Deconectează</span>`,
+        html: `${icon('hangup')}<span>Disconnect</span>`,
         onclick: () => {
           closePopover();
-          if (confirm(`Deconectezi pe ${name}? Se poate conecta din nou dacă are parola.`)) send({ t: 'admin-kick', name });
+          if (confirm(`Disconnect ${name}? They can connect again if they have the password.`)) send({ t: 'admin-kick', name });
         }
       })
     );
   items.push(
     h('button', {
       class: 'p-item danger',
-      html: `${icon('block')}<span>Blochează accesul</span>`,
+      html: `${icon('block')}<span>Block access</span>`,
       onclick: () => (closePopover(), openBanDialog(name))
     })
   );
@@ -2176,17 +2176,17 @@ function openBanDialog(name) {
   const box = h(
     'div',
     { class: 'modal small' },
-    h('h2', {}, `Blochezi pe ${name}?`),
-    h('p', { class: 'muted' }, 'Va fi deconectat imediat și nu se mai poate conecta cu acest nume și nici cu aplicația lui.'),
+    h('h2', {}, `Block ${name}?`),
+    h('p', { class: 'muted' }, 'They will be disconnected right away and cannot connect again with this name or with their app.'),
     m?.lastIp && !/^(127\.|::1)/.test(m.lastIp)
-      ? h('label', { class: 'check' }, withIp, `Blochează și adresa ${m.lastIp}`)
+      ? h('label', { class: 'check' }, withIp, `Also block the address ${m.lastIp}`)
       : null,
-    h('p', { class: 'hint' }, 'Dacă nu știi de unde are parola, schimbă și parola serverului (Setări → Administrare) și dă-o doar prietenilor.'),
+    h('p', { class: 'hint' }, 'If you do not know how they got the password, also change the server password (Settings → Administration) and give it only to your friends.'),
     h(
       'div',
       { class: 'modal-foot' },
-      h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'),
-      h('button', { class: 'btn danger', onclick: () => (send({ t: 'admin-ban', name, withIp: withIp.checked }), close()) }, 'Blochează')
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'),
+      h('button', { class: 'btn danger', onclick: () => (send({ t: 'admin-ban', name, withIp: withIp.checked }), close()) }, 'Block')
     )
   );
   const close = openModal(box);
@@ -2194,30 +2194,30 @@ function openBanDialog(name) {
 let adminModalRender = null;
 function openAdminPanel() {
   const body = h('div', { class: 'admin-body' });
-  const pw1 = h('input', { type: 'password', placeholder: 'parola nouă (minim 8 caractere)', maxlength: 128 });
-  const pw2 = h('input', { type: 'password', placeholder: 'repetă parola nouă', maxlength: 128 });
+  const pw1 = h('input', { type: 'password', placeholder: 'new password (at least 8 characters)', maxlength: 128 });
+  const pw2 = h('input', { type: 'password', placeholder: 'repeat the new password', maxlength: 128 });
   const pwErr = h('div', { class: 'login-error' });
   const changePw = () => {
     pwErr.textContent = '';
-    if (pw1.value.length < 8) return (pwErr.textContent = 'Parola trebuie să aibă minim 8 caractere.');
-    if (pw1.value !== pw2.value) return (pwErr.textContent = 'Parolele nu coincid.');
-    if (!confirm('Schimbi parola serverului? Toți prietenii vor trebui să pună parola nouă în Setări data viitoare când se conectează.')) return;
+    if (pw1.value.length < 8) return (pwErr.textContent = 'The password must have at least 8 characters.');
+    if (pw1.value !== pw2.value) return (pwErr.textContent = 'The passwords do not match.');
+    if (!confirm('Change the server password? All your friends will need to enter the new password in Settings the next time they connect.')) return;
     send({ t: 'admin-password', password: pw1.value });
-    // Si aplicatia ta tine minte parola noua
+    // Your app remembers the new password too
     S.settings.password = pw1.value;
     saveSettings();
     pw1.value = pw2.value = '';
   };
   const render = () => {
     const st = S.adminState;
-    if (!st) return body.replaceChildren(h('div', { class: 'muted' }, 'Se încarcă…'));
+    if (!st) return body.replaceChildren(h('div', { class: 'muted' }, 'Loading…'));
     const rows = [...st.members].sort((a, b) => (b.online - a.online) || (b.lastSeen || 0) - (a.lastSeen || 0));
     body.replaceChildren(
-      h('div', { class: 'section-title' }, `Cine are acces · ${rows.length}`),
+      h('div', { class: 'section-title' }, `Who has access · ${rows.length}`),
       h(
         'div',
         { class: 'admin-table' },
-        h('div', { class: 'at-row at-head' }, h('span', {}, 'Nume'), h('span', {}, 'Ultima dată'), h('span', {}, 'Adresă'), h('span', {}, '')),
+        h('div', { class: 'at-row at-head' }, h('span', {}, 'Name'), h('span', {}, 'Last seen'), h('span', {}, 'Address'), h('span', {}, '')),
         ...rows.map((m) =>
           h(
             'div',
@@ -2228,9 +2228,9 @@ function openAdminPanel() {
               h('span', { class: `st-dot`, style: { background: m.online ? 'var(--green)' : 'var(--muted)' } }),
               m.name,
               m.admin ? h('span', { class: 'tag' }, 'admin') : null,
-              !m.verified ? h('span', { class: 'tag warn', title: 'Aplicație veche (1.0.x): numele nu e protejat' }, 'nume neprotejat') : null
+              !m.verified ? h('span', { class: 'tag warn', title: 'Old app (1.0.x): the name is not protected' }, 'unprotected name') : null
             ),
-            h('span', { title: `Prima dată: ${fmtDate(m.firstSeen)}\nUltima dată: ${fmtDate(m.lastSeen)}` }, m.online ? 'conectat acum' : fmtAgo(m.lastSeen)),
+            h('span', { title: `First seen: ${fmtDate(m.firstSeen)}\nLast seen: ${fmtDate(m.lastSeen)}` }, m.online ? 'connected now' : fmtAgo(m.lastSeen)),
             h('span', { class: 'at-ip' }, m.lastIp || '—'),
             h(
               'span',
@@ -2238,17 +2238,17 @@ function openAdminPanel() {
               m.admin || m.key === myNameKey()
                 ? null
                 : [
-                    m.online ? h('button', { class: 'btn ghost sm', onclick: () => confirm(`Deconectezi pe ${m.name}?`) && send({ t: 'admin-kick', name: m.name }) }, 'Deconectează') : null,
-                    h('button', { class: 'btn danger sm', onclick: () => openBanDialog(m.name) }, 'Blochează'),
+                    m.online ? h('button', { class: 'btn ghost sm', onclick: () => confirm(`Disconnect ${m.name}?`) && send({ t: 'admin-kick', name: m.name }) }, 'Disconnect') : null,
+                    h('button', { class: 'btn danger sm', onclick: () => openBanDialog(m.name) }, 'Block'),
                     !m.online
-                      ? h('button', { class: 'btn ghost sm', title: 'Scoate din listă (numele devine liber)', onclick: () => confirm(`Ștergi pe ${m.name} din listă? Numele lui devine liber.`) && send({ t: 'admin-forget', name: m.name }) }, 'Șterge')
+                      ? h('button', { class: 'btn ghost sm', title: 'Remove from the list (the name becomes free)', onclick: () => confirm(`Remove ${m.name} from the list? Their name becomes free.`) && send({ t: 'admin-forget', name: m.name }) }, 'Remove')
                       : null
                   ]
             )
           )
         )
       ),
-      h('div', { class: 'section-title' }, `Blocați · ${st.bans.length}`),
+      h('div', { class: 'section-title' }, `Blocked · ${st.bans.length}`),
       st.bans.length
         ? h(
             'div',
@@ -2258,28 +2258,28 @@ function openAdminPanel() {
                 'div',
                 { class: 'at-row' },
                 h('span', { class: 'at-name' }, b.name),
-                h('span', {}, `din ${fmtDate(b.at)}`),
+                h('span', {}, `since ${fmtDate(b.at)}`),
                 h('span', { class: 'at-ip' }, b.ip || '—'),
-                h('span', { class: 'at-actions' }, h('button', { class: 'btn ghost sm', onclick: () => confirm(`Deblochezi pe ${b.name}?`) && send({ t: 'admin-unban', key: b.key }) }, 'Deblochează'))
+                h('span', { class: 'at-actions' }, h('button', { class: 'btn ghost sm', onclick: () => confirm(`Unblock ${b.name}?`) && send({ t: 'admin-unban', key: b.key }) }, 'Unblock'))
               )
             )
           )
-        : h('div', { class: 'muted small' }, 'Nimeni nu e blocat.'),
-      h('div', { class: 'section-title' }, 'Parola serverului'),
+        : h('div', { class: 'muted small' }, 'Nobody is blocked.'),
+      h('div', { class: 'section-title' }, 'Server password'),
       st.passwordFromEnv
-        ? h('div', { class: 'muted small' }, 'Parola e setată din variabila COMS_PASSWORD pe server.')
+        ? h('div', { class: 'muted small' }, 'The password is set from the COMS_PASSWORD variable on the server.')
         : h('div', { class: 'opts-row' }, pw1, pw2),
       st.passwordFromEnv ? null : pwErr,
-      st.passwordFromEnv ? null : h('div', {}, h('button', { class: 'btn primary', onclick: changePw }, 'Schimbă parola'))
+      st.passwordFromEnv ? null : h('div', {}, h('button', { class: 'btn primary', onclick: changePw }, 'Change password'))
     );
   };
   const box = h(
     'div',
     { class: 'modal settings admin-modal' },
-    h('h2', {}, 'Administrare server'),
-    h('p', { class: 'muted' }, 'Toți cei care au intrat vreodată pe server. Dacă vezi pe cineva necunoscut, blochează-l și schimbă parola.'),
+    h('h2', {}, 'Server administration'),
+    h('p', { class: 'muted' }, 'Everyone who has ever joined the server. If you see someone you do not know, block them and change the password.'),
     body,
-    h('div', { class: 'modal-foot' }, h('button', { class: 'btn primary', onclick: () => close() }, 'Gata'))
+    h('div', { class: 'modal-foot' }, h('button', { class: 'btn primary', onclick: () => close() }, 'Done'))
   );
   adminModalRender = render;
   const close = openModal(box, { onClose: () => (adminModalRender = null) });
@@ -2287,12 +2287,12 @@ function openAdminPanel() {
 }
 function onAdminAlert(msg) {
   if (msg.kind !== 'new-member') return;
-  const text = `Persoană nouă pe server: ${msg.name}${msg.ip ? ` (${msg.ip})` : ''}`;
+  const text = `New person on the server: ${msg.name}${msg.ip ? ` (${msg.ip})` : ''}`;
   toast(text);
-  // Alerta de securitate: apare chiar si pe "Nu deranjati", dar fara sunet
+  // Security alert: shown even on "Do not disturb", but silent
   if ('Notification' in window && Notification.permission === 'granted' && !appFocused()) {
     try {
-      const n = new Notification('Coms · persoană nouă', { body: `${msg.name} a intrat pentru prima dată pe server.`, tag: 'new-member', silent: true });
+      const n = new Notification('Coms · new person', { body: `${msg.name} joined the server for the first time.`, tag: 'new-member', silent: true });
       n.onclick = () => {
         window.coms?.focusWindow ? window.coms.focusWindow() : window.focus();
         openAdminPanel();
@@ -2324,7 +2324,7 @@ function openModal(content, { onClose, dismissable = true } = {}) {
   return close;
 }
 
-/* ---------- Selector ecran ---------- */
+/* ---------- Screen picker ---------- */
 async function openScreenPicker() {
   let selected = null;
   let quality = localStorage.getItem('coms-quality') || '1080p30';
@@ -2334,7 +2334,7 @@ async function openScreenPicker() {
 
   const grid = h('div', { class: 'sources' });
   const tabs = h('div', { class: 'tabs' });
-  const goBtn = h('button', { class: 'btn primary' }, 'Partajează');
+  const goBtn = h('button', { class: 'btn primary' }, 'Share');
   const qualitySel = h('select', {}, Object.entries(QUALITIES).map(([k, q]) => h('option', { value: k, selected: k === quality }, q.label)));
   qualitySel.addEventListener('change', () => (quality = qualitySel.value));
 
@@ -2344,27 +2344,27 @@ async function openScreenPicker() {
 
   const body = h('div', { class: 'modal-body' });
   if (isElectron) body.append(tabs, grid);
-  else body.append(h('div', { class: 'muted' }, 'Browserul îți va arăta propria fereastră de selecție după ce apeși „Partajează”.'));
+  else body.append(h('div', { class: 'muted' }, 'Your browser will show its own picker after you press "Share".'));
   body.append(
     h(
       'div',
       { class: 'opts-row' },
-      h('label', {}, 'Calitate', qualitySel),
-      canAudio ? h('label', { class: 'check' }, audioChk, h('span', {}, 'Include sunetul ', h('span', { class: 'hint' }, '(sunetul sistemului)'))) : null
+      h('label', {}, 'Quality', qualitySel),
+      canAudio ? h('label', { class: 'check' }, audioChk, h('span', {}, 'Include audio ', h('span', { class: 'hint' }, '(system sound)'))) : null
     )
   );
 
   const modal = h(
     'div',
     { class: 'modal wide' },
-    h('div', { class: 'modal-head' }, 'Partajează ecranul'),
+    h('div', { class: 'modal-head' }, 'Share your screen'),
     body,
-    h('div', { class: 'modal-foot' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'), goBtn)
+    h('div', { class: 'modal-foot' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'), goBtn)
   );
   const close = openModal(modal);
 
   goBtn.addEventListener('click', () => {
-    if (isElectron && !selected && sources.length) return toast('Alege un ecran sau o fereastră.');
+    if (isElectron && !selected && sources.length) return toast('Pick a screen or a window.');
     localStorage.setItem('coms-quality', quality);
     close();
     startScreenShare({ sourceId: selected, audio: canAudio && withAudio, quality });
@@ -2375,8 +2375,8 @@ async function openScreenPicker() {
   const drawTabs = () =>
     tabs.replaceChildren(
       ...[
-        ['screen', 'Ecrane'],
-        ['window', 'Ferestre']
+        ['screen', 'Screens'],
+        ['window', 'Windows']
       ].map(([k, label]) =>
         h(
           'button',
@@ -2395,7 +2395,7 @@ async function openScreenPicker() {
   const drawGrid = () => {
     const list = sources.filter((s) => s.type === tab);
     if (!list.length) {
-      grid.replaceChildren(h('div', { class: 'muted' }, sources.length ? 'Nimic aici.' : 'Se încarcă…'));
+      grid.replaceChildren(h('div', { class: 'muted' }, sources.length ? 'Nothing here.' : 'Loading…'));
       return;
     }
     grid.replaceChildren(
@@ -2430,7 +2430,7 @@ async function openScreenPicker() {
   drawGrid();
 }
 
-/* ---------- Apel primit ---------- */
+/* ---------- Incoming call ---------- */
 function showIncoming(msg) {
   closeIncoming();
   const u = S.users.get(msg.from) || { id: msg.from, name: msg.fromName, color: '#0f9b8e' };
@@ -2441,24 +2441,24 @@ function showIncoming(msg) {
     { class: 'modal incoming' },
     av,
     h('div', { class: 'in-name' }, u.name),
-    h('div', { class: 'muted' }, 'te apelează…'),
+    h('div', { class: 'muted' }, 'is calling you…'),
     h(
       'div',
       { class: 'in-actions' },
-      h('button', { class: 'round red', title: 'Respinge', html: icon('hangup'), onclick: () => answer(false) }),
-      h('button', { class: 'round green', title: 'Acceptă', html: icon('phone'), onclick: () => answer(true) })
+      h('button', { class: 'round red', title: 'Decline', html: icon('hangup'), onclick: () => answer(false) }),
+      h('button', { class: 'round green', title: 'Accept', html: icon('phone'), onclick: () => answer(true) })
     )
   );
   const close = openModal(box, { dismissable: false });
   const timer = setTimeout(() => answer(false), 35000);
   S.incoming = { room: msg.room, from: msg.from, close, timer };
-  // Nu deranjati: apelul apare, dar fara sonerie si fara notificare
+  // Do not disturb: the call shows up, but without ringing or a notification
   if (notificationsSilenced()) return;
   startRing('incoming');
   window.coms?.attention?.();
   if (document.hidden || !document.hasFocus()) {
     try {
-      new Notification('Apel primit', { body: `${u.name} te apelează pe Coms` });
+      new Notification('Incoming call', { body: `${u.name} is calling you on Coms` });
     } catch {}
   }
 
@@ -2482,42 +2482,42 @@ function closeIncoming() {
   updateRinging();
 }
 
-/* ---------- Setari ---------- */
+/* ---------- Settings ---------- */
 /* ============================================================
- * Actualizari automate (doar in aplicatia desktop)
+ * Automatic updates (desktop app only)
  * ============================================================ */
 const UPD = { state: null, version: null, percent: 0, bar: null };
 function updateSection() {
-  const status = h('span', { class: 'hint' }, 'Se verifică…');
-  const btn = h('button', { class: 'btn ghost', type: 'button' }, 'Caută actualizări');
-  const box = h('div', { class: 'update-row' }, h('div', {}, h('b', {}, 'Versiune: '), h('span', { id: 'app-version' }, '…'), ' ', status), btn);
+  const status = h('span', { class: 'hint' }, 'Checking…');
+  const btn = h('button', { class: 'btn ghost', type: 'button' }, 'Check for updates');
+  const box = h('div', { class: 'update-row' }, h('div', {}, h('b', {}, 'Version: '), h('span', { id: 'app-version' }, '…'), ' ', status), btn);
   const show = (r) => {
     $('#app-version', box).textContent = r.current || '?';
-    if (!r.supported) status.textContent = '— actualizările automate merg doar în varianta instalată (Windows) și AppImage.';
-    else if (UPD.state === 'ready' || r.ready) status.textContent = `— versiunea ${UPD.version || r.ready} e descărcată, se instalează la repornire.`;
-    else if (UPD.state === 'downloading' || UPD.state === 'progress') status.textContent = `— se descarcă ${UPD.version || ''}… ${UPD.percent || 0}%`;
-    else if (r.error) status.textContent = '— nu am putut verifica acum, încerc din nou mai târziu.';
-    else if (r.available === false || (r.latest && r.latest === r.current)) status.textContent = '— ai ultima versiune.';
+    if (!r.supported) status.textContent = '— automatic updates only work in the installed version (Windows) and the AppImage.';
+    else if (UPD.state === 'ready' || r.ready) status.textContent = `— version ${UPD.version || r.ready} is downloaded and installs on restart.`;
+    else if (UPD.state === 'downloading' || UPD.state === 'progress') status.textContent = `— downloading ${UPD.version || ''}… ${UPD.percent || 0}%`;
+    else if (r.error) status.textContent = '— could not check right now, will try again later.';
+    else if (r.available === false || (r.latest && r.latest === r.current)) status.textContent = '— you have the latest version.';
     else status.textContent = '';
   };
   const run = async (manual) => {
     btn.disabled = true;
-    status.textContent = '— se verifică…';
+    status.textContent = '— checking…';
     show(await window.coms.checkUpdate(manual));
     btn.disabled = false;
   };
   btn.addEventListener('click', () => run(true));
   window.coms.checkUpdate(false).then(show);
-  return h('div', {}, h('div', { class: 'section-title' }, 'Aplicație'), box);
+  return h('div', {}, h('div', { class: 'section-title' }, 'App'), box);
 }
 function showUpdateBar() {
   UPD.bar?.remove();
   UPD.bar = h(
     'div',
     { class: 'update-bar' },
-    h('div', {}, h('b', {}, `Versiunea ${UPD.version} e gata.`), h('div', { class: 'hint' }, S.room ? 'Repornește după apel — se instalează în câteva secunde.' : 'Se instalează în câteva secunde.')),
-    h('button', { class: 'btn ghost', onclick: () => UPD.bar.remove() }, 'Mai târziu'),
-    h('button', { class: 'btn primary', onclick: () => window.coms.installUpdate() }, 'Repornește acum')
+    h('div', {}, h('b', {}, `Version ${UPD.version} is ready.`), h('div', { class: 'hint' }, S.room ? 'Restart after the call — it installs in a few seconds.' : 'It installs in a few seconds.')),
+    h('button', { class: 'btn ghost', onclick: () => UPD.bar.remove() }, 'Later'),
+    h('button', { class: 'btn primary', onclick: () => window.coms.installUpdate() }, 'Restart now')
   );
   document.body.append(UPD.bar);
 }
@@ -2537,7 +2537,7 @@ async function openSettings() {
     devices = await navigator.mediaDevices.enumerateDevices();
   } catch {}
   const opts = (kind, current, fallback) => [
-    h('option', { value: '' }, 'Implicit'),
+    h('option', { value: '' }, 'Default'),
     ...devices
       .filter((d) => d.kind === kind && d.deviceId !== 'default' && d.deviceId !== 'communications')
       .map((d, i) => h('option', { value: d.deviceId, selected: d.deviceId === current }, d.label || `${fallback} ${i + 1}`))
@@ -2547,9 +2547,9 @@ async function openSettings() {
     name: h('input', { value: st.name, maxlength: 32 }),
     server: h('input', { value: st.server }),
     password: h('input', { type: 'password', value: st.password }),
-    mic: h('select', {}, opts('audioinput', st.micId, 'Microfon')),
-    speaker: h('select', {}, opts('audiooutput', st.speakerId, 'Difuzor')),
-    cam: h('select', {}, opts('videoinput', st.camId, 'Cameră')),
+    mic: h('select', {}, opts('audioinput', st.micId, 'Microphone')),
+    speaker: h('select', {}, opts('audiooutput', st.speakerId, 'Speaker')),
+    cam: h('select', {}, opts('videoinput', st.camId, 'Camera')),
     ns: h('input', { type: 'checkbox', checked: st.noiseSuppression }),
     ec: h('input', { type: 'checkbox', checked: st.echoCancellation }),
     turnUrl: h('input', { value: st.turnUrl, placeholder: 'turn:server.tau:3478' }),
@@ -2558,17 +2558,17 @@ async function openSettings() {
     notify: h(
       'select',
       {},
-      h('option', { value: 'all' }, 'Toate mesajele'),
-      h('option', { value: 'mentions' }, 'Doar mesaje private și mențiuni (@nume)'),
-      h('option', { value: 'off' }, 'Oprite')
+      h('option', { value: 'all' }, 'All messages'),
+      h('option', { value: 'mentions' }, 'Only direct messages and mentions (@name)'),
+      h('option', { value: 'off' }, 'Off')
     ),
     notifySound: h('input', { type: 'checkbox', checked: st.notifySound !== false })
   };
   f.notify.value = st.notify || 'all';
 
-  // Test microfon: indicator de nivel + "Asculta-te" (iti auzi microfonul in casti).
-  // Folosim aceleasi setari (suprimare zgomot / anulare ecou) ca in apel,
-  // ca sa auzi exact ce aud ceilalti.
+  // Mic test: level meter + "Hear yourself" (you hear your mic in your headphones).
+  // Uses the same settings (noise suppression / echo cancellation) as in a call,
+  // so you hear exactly what the others hear.
   const meterFill = h('div');
   const loopChk = h('input', { type: 'checkbox' });
   const loopEl = new Audio();
@@ -2603,7 +2603,7 @@ async function openSettings() {
     } catch (e) {
       console.warn('mic test', e);
       meterFill.style.width = '0';
-      if (loopChk.checked) toast('Nu am acces la microfon pentru test.', 'error');
+      if (loopChk.checked) toast('No access to the microphone for the test.', 'error');
       return;
     }
     if (token !== testToken) {
@@ -2676,53 +2676,53 @@ async function openSettings() {
     }
     if (micChanged && S.room) await switchMic();
     if (speakerChanged) for (const p of S.peers.values()) for (const a of p.audioEls.values()) a.setSinkId?.(st.speakerId).catch(() => {});
-    toast('Setările au fost salvate.');
+    toast('Settings saved.');
   };
 
   const modal = h(
     'div',
     { class: 'modal' },
-    h('div', { class: 'modal-head' }, 'Setări'),
+    h('div', { class: 'modal-head' }, 'Settings'),
     h(
       'div',
       { class: 'modal-body' },
-      h('div', { class: 'section-title' }, 'Cont'),
-      h('label', {}, 'Nume afișat', f.name),
+      h('div', { class: 'section-title' }, 'Account'),
+      h('label', {}, 'Display name', f.name),
       h('label', {}, 'Server', f.server),
-      h('label', {}, 'Parola serverului', f.password),
-      h('div', { class: 'section-title' }, 'Voce și video'),
-      h('label', {}, 'Microfon', f.mic),
-      h('div', { class: 'meter', title: 'Vorbește pentru a testa microfonul' }, meterFill),
+      h('label', {}, 'Server password', f.password),
+      h('div', { class: 'section-title' }, 'Voice and video'),
+      h('label', {}, 'Microphone', f.mic),
+      h('div', { class: 'meter', title: 'Speak to test your microphone' }, meterFill),
       h(
         'label',
         { class: 'check toggle' },
         h('span', { class: 'switch' }, loopChk, h('span', { class: 'slider' })),
-        h('span', {}, 'Ascultă-te ', h('span', { class: 'hint' }, '— îți auzi microfonul în căști (folosește căști, altfel apare microfonie)'))
+        h('span', {}, 'Hear yourself ', h('span', { class: 'hint' }, '— you hear your mic in your headphones (use headphones, otherwise you get feedback)'))
       ),
-      h('label', {}, 'Ieșire audio', f.speaker),
-      h('label', {}, 'Cameră', f.cam),
-      h('label', { class: 'check' }, f.ns, 'Suprimare zgomot'),
-      h('label', { class: 'check' }, f.ec, 'Anulare ecou'),
+      h('label', {}, 'Audio output', f.speaker),
+      h('label', {}, 'Camera', f.cam),
+      h('label', { class: 'check' }, f.ns, 'Noise suppression'),
+      h('label', { class: 'check' }, f.ec, 'Echo cancellation'),
       S.admin
         ? h(
             'div',
             {},
-            h('div', { class: 'section-title' }, 'Administrare server'),
+            h('div', { class: 'section-title' }, 'Server administration'),
             h(
               'div',
               { class: 'update-row' },
-              h('span', { class: 'hint' }, 'Vezi cine are acces, deconectează sau blochează pe cineva, schimbă parola.'),
-              h('button', { class: 'btn ghost', type: 'button', onclick: () => (close(), openAdminPanel()) }, 'Deschide')
+              h('span', { class: 'hint' }, 'See who has access, disconnect or block someone, change the password.'),
+              h('button', { class: 'btn ghost', type: 'button', onclick: () => (close(), openAdminPanel()) }, 'Open')
             )
           )
         : null,
-      h('div', { class: 'section-title' }, 'Notificări'),
-      h('label', {}, 'Notificări pe desktop', f.notify),
-      h('label', { class: 'check' }, f.notifySound, 'Sunet la mesaje noi'),
-      h('div', { class: 'section-title' }, 'Rețea (avansat)'),
-      h('div', { class: 'hint' }, 'Dacă apelurile nu se conectează între rețele diferite, adaugă un server TURN (ex. coturn).'),
+      h('div', { class: 'section-title' }, 'Notifications'),
+      h('label', {}, 'Desktop notifications', f.notify),
+      h('label', { class: 'check' }, f.notifySound, 'Sound for new messages'),
+      h('div', { class: 'section-title' }, 'Network (advanced)'),
+      h('div', { class: 'hint' }, 'If calls do not connect across different networks, add a TURN server (e.g. coturn).'),
       h('label', {}, 'TURN URL', f.turnUrl),
-      h('div', { class: 'opts-row' }, h('label', {}, 'Utilizator TURN', f.turnUser), h('label', {}, 'Parolă TURN', f.turnPass)),
+      h('div', { class: 'opts-row' }, h('label', {}, 'TURN user', f.turnUser), h('label', {}, 'TURN password', f.turnPass)),
       isElectron && window.coms.checkUpdate ? updateSection() : null
     ),
     h(
@@ -2738,11 +2738,11 @@ async function openSettings() {
             showLogin();
           }
         },
-        'Deconectare'
+        'Sign out'
       ),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'btn ghost', onclick: () => close() }, 'Anulează'),
-      h('button', { class: 'btn primary', onclick: save }, 'Salvează')
+      h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: save }, 'Save')
     )
   );
   const close = openModal(modal, { onClose: stopTest });
@@ -2758,7 +2758,7 @@ function showLogin() {
   $('#login-server').value = S.settings.server;
   $('#login-password').value = S.settings.password;
   $('#login-btn').disabled = false;
-  $('#login-btn').textContent = 'Conectează-te';
+  $('#login-btn').textContent = 'Connect';
 }
 function hideLogin() {
   $('#login').classList.add('hidden');
@@ -2768,7 +2768,7 @@ function hideLogin() {
 function loginError(text) {
   $('#login-error').textContent = text;
   $('#login-btn').disabled = false;
-  $('#login-btn').textContent = 'Conectează-te';
+  $('#login-btn').textContent = 'Connect';
 }
 
 $('#login-form').addEventListener('submit', (e) => {
@@ -2780,7 +2780,7 @@ $('#login-form').addEventListener('submit', (e) => {
   saveSettings();
   loginError('');
   $('#login-btn').disabled = true;
-  $('#login-btn').textContent = 'Se conectează…';
+  $('#login-btn').textContent = 'Connecting…';
   ctx();
   if (S.settings.notify !== 'off') askNotifyPermission();
   disconnect();
@@ -2788,7 +2788,7 @@ $('#login-form').addEventListener('submit', (e) => {
 });
 
 /* ============================================================
- * Evenimente UI
+ * UI events
  * ============================================================ */
 $('#composer').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -2800,7 +2800,7 @@ $('#composer').addEventListener('submit', (e) => {
   input.value = '';
 });
 
-// Fisiere: buton, lipire (Ctrl+V) si tragere in fereastra
+// Files: button, paste (Ctrl+V) and drag into the window
 $('#add-text').addEventListener('click', () => openChannelDialog('text'));
 $('#add-voice').addEventListener('click', () => openChannelDialog('voice'));
 $('#btn-attach').innerHTML = icon('plus');
@@ -2840,7 +2840,7 @@ $('#msg-input').addEventListener('paste', (e) => {
     $('#drop-overlay').classList.add('hidden');
     uploadFiles([...e.dataTransfer.files]);
   });
-  // Fisierele scapate in afara zonei de chat nu trebuie sa deschida o pagina noua
+  // Files dropped outside the chat area must not open a new page
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 }
@@ -2850,10 +2850,10 @@ $('#btn-deafen').addEventListener('click', toggleDeafen);
 $('#btn-settings').innerHTML = icon('gear');
 $('#btn-settings').addEventListener('click', openSettings);
 $('#btn-chat-mute').addEventListener('click', openChatMuteMenu);
-// Click pe avatar/nume in coltul din stanga jos: status si mute notificari
+// Click on the avatar/name in the bottom-left corner: status and notification mute
 for (const sel of ['#me-avatar-wrap', '.up-names']) {
   $(sel).classList.add('clickable');
-  $(sel).title = 'Status și notificări';
+  $(sel).title = 'Status and notifications';
   $(sel).addEventListener('click', openStatusMenu);
 }
 $('#btn-members').innerHTML = icon('users');
@@ -2879,7 +2879,7 @@ $('#cc-screen').addEventListener('click', openScreenShare);
 $('#cc-leave').innerHTML = icon('hangup');
 $('#cc-leave').addEventListener('click', () => leaveCall());
 
-// Scurtaturi: Ctrl+Shift+M = mute, Ctrl+Shift+D = deafen
+// Shortcuts: Ctrl+Shift+M = mute, Ctrl+Shift+D = deafen
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
     e.preventDefault();
@@ -2903,6 +2903,6 @@ renderControls();
 showLogin();
 if (S.settings.name && S.settings.server) {
   $('#login-btn').disabled = true;
-  $('#login-btn').textContent = 'Se conectează…';
+  $('#login-btn').textContent = 'Connecting…';
   connect();
 }

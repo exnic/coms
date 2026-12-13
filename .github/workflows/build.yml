@@ -1,6 +1,6 @@
-# Construieste automat aplicatia pentru Linux (AppImage + .deb + Flatpak) si Windows (installer + portabil).
-# Pornire: tab-ul "Actions" pe GitHub -> "Build Coms" -> "Run workflow",
-# sau automat la fiecare tag v* (ex. v1.0.1). Fisierele apar la "Artifacts" in pagina rularii.
+# Builds the app automatically for Linux (AppImage + .deb + Flatpak) and Windows (installer + portable).
+# Start: the "Actions" tab on GitHub -> "Build Coms" -> "Run workflow",
+# or automatically on every v* tag (e.g. v1.0.1). The files show up under "Artifacts" on the run page.
 name: Build Coms
 
 on:
@@ -30,8 +30,8 @@ jobs:
         with:
           node-version: 22
 
-      # Flatpak (pentru Bazzite, SteamOS, Fedora Silverblue si alte sisteme "imutabile")
-      - name: Instaleaza flatpak-builder si baza Electron
+      # Flatpak (for Bazzite, SteamOS, Fedora Silverblue and other "immutable" systems)
+      - name: Install flatpak-builder and the Electron base
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update

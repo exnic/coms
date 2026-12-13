@@ -1,4 +1,4 @@
-// Coms – procesul principal Electron
+// Coms – Electron main process
 'use strict';
 
 const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Menu, nativeImage, powerMonitor } = require('electron');
@@ -7,15 +7,15 @@ const fs = require('fs');
 const os = require('os');
 
 if (process.platform === 'linux') {
-  // Screen share pe Wayland (PipeWire)
+  // Screen sharing on Wayland (PipeWire)
   app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
-  // Ubuntu 23.10+ blocheaza sandbox-ul Chromium pentru AppImage-uri (AppArmor),
-  // ceea ce face aplicatia sa nu porneasca deloc. Pachetul .deb nu are nevoie de asta.
+  // Ubuntu 23.10+ blocks Chromium's sandbox for AppImages (AppArmor),
+  // which stops the app from starting at all. The .deb package does not need this.
   if (process.env.APPIMAGE) app.commandLine.appendSwitch('no-sandbox');
 }
 
-// La prima pornire a AppImage-ului: se adauga singur in meniul de aplicatii
-// (scurtatura + iconita), ca sa poata fi pornit ca orice program instalat.
+// On the first start of the AppImage: it adds itself to the applications menu
+// (shortcut + icon), so it can be started like any installed program.
 function integrateAppImage() {
   const appImage = process.env.APPIMAGE;
   if (process.platform !== 'linux' || !appImage) return;
@@ -31,7 +31,7 @@ function integrateAppImage() {
       '[Desktop Entry]',
       'Type=Application',
       'Name=Coms',
-      'Comment=Chat, apeluri si screen share',
+      'Comment=Chat, calls and screen sharing',
       `Exec="${appImage}" %U`,
       `Icon=${iconPath}`,
       'Terminal=false',
@@ -51,9 +51,9 @@ function integrateAppImage() {
 let win = null;
 let shareRequest = { id: null, audio: false };
 
-// ---------- Actualizari automate (din release-urile GitHub) ----------
-// Merge doar in varianta instalata pe Windows (nu in cea portabila) si in AppImage.
-// Pachetele .deb / Flatpak se actualizeaza manual (sau prin managerul de pachete).
+// ---------- Automatic updates (from GitHub releases) ----------
+// Only works in the installed Windows version (not the portable one) and in the AppImage.
+// The .deb / Flatpak packages are updated manually (or by the package manager).
 let updater = null;
 let updateReady = null;
 let updateBusy = false;
@@ -69,31 +69,31 @@ function getUpdater() {
   try {
     ({ autoUpdater: updater } = require('electron-updater'));
   } catch (e) {
-    console.warn('electron-updater lipseste:', e.message);
+    console.warn('electron-updater is missing:', e.message);
     return null;
   }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.allowPrerelease = false;
   updater.allowDowngrade = false;
-  // Doar pentru teste locale: alta sursa de actualizari decat GitHub
+  // Only for local tests: an update source other than GitHub
   if (process.env.COMS_UPDATE_URL) updater.setFeedURL({ provider: 'generic', url: process.env.COMS_UPDATE_URL });
   const tell = (msg) => win && !win.isDestroyed() && win.webContents.send('update-status', msg);
-  updater.on('checking-for-update', () => console.log('[update] verific'));
-  updater.on('update-not-available', (i) => console.log('[update] ultima versiune', i?.version));
+  updater.on('checking-for-update', () => console.log('[update] checking'));
+  updater.on('update-not-available', (i) => console.log('[update] up to date', i?.version));
   updater.on('update-available', (i) => {
-    console.log('[update] disponibila', i.version);
+    console.log('[update] available', i.version);
     tell({ state: 'downloading', version: i.version });
   });
   updater.on('download-progress', (p) => tell({ state: 'progress', percent: Math.round(p.percent) }));
   updater.on('update-downloaded', (i) => {
-    console.log('[update] descarcata', i.version);
+    console.log('[update] downloaded', i.version);
     updateReady = i.version;
     tell({ state: 'ready', version: i.version });
   });
   updater.on('error', (err) => {
-    console.warn('actualizare:', err?.message);
-    // Eroarea conteaza doar daca o descarcare era in curs
+    console.warn('update:', err?.message);
+    // The error only matters if a download was in progress
     if (updateBusy || !updateReady) tell({ state: 'error' });
   });
   return updater;
@@ -111,9 +111,9 @@ async function checkForUpdate(manual = false) {
     const latest = r?.updateInfo?.version;
     return { ...base, latest, available: !!r?.isUpdateAvailable };
   } catch (e) {
-    console.warn('verificare actualizare:', e.message);
-    // Ultimul release de pe GitHub nu are fisier de actualizare (ex. versiunile
-    // publicate inainte de aceasta functie): nu exista nimic nou de instalat.
+    console.warn('update check:', e.message);
+    // The latest GitHub release has no update file (e.g. versions
+    // published before this feature): there is nothing new to install.
     if (['ERR_UPDATER_CHANNEL_FILE_NOT_FOUND', 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND', 'ERR_UPDATER_NO_PUBLISHED_VERSIONS'].includes(e.code)) {
       return { ...base, available: false };
     }
@@ -144,7 +144,7 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  // Linkurile din chat se deschid in browserul implicit
+  // Links in the chat open in the default browser
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -157,7 +157,7 @@ function createWindow() {
   });
   win.on('focus', () => win.flashFrame(false));
 
-  // F12 / Ctrl+Shift+I pentru DevTools (depanare)
+  // F12 / Ctrl+Shift+I for DevTools (debugging)
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i'))) {
       win.webContents.toggleDevTools();
@@ -165,14 +165,14 @@ function createWindow() {
   });
 }
 
-// Pe Windows, notificarile apar doar daca aplicatia are un ID (acelasi ca in installer)
+// On Windows, notifications only show if the app has an ID (the same as in the installer)
 if (process.platform === 'win32') app.setAppUserModelId('com.coms.app');
 
 app.whenReady().then(() => {
   integrateAppImage();
   const ses = session.defaultSession;
 
-  // Permitem microfon / camera / ecran / notificari
+  // Allow microphone / camera / screen / notifications
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
     callback(['media', 'display-capture', 'notifications', 'fullscreen', 'speaker-selection'].includes(permission));
   });
@@ -180,7 +180,7 @@ app.whenReady().then(() => {
     ['media', 'display-capture', 'notifications', 'fullscreen', 'speaker-selection'].includes(permission)
   );
 
-  // getDisplayMedia() din renderer -> folosim sursa aleasa in selectorul nostru
+  // getDisplayMedia() from the renderer -> use the source picked in our picker
   ses.setDisplayMediaRequestHandler(
     async (request, callback) => {
       try {
@@ -225,7 +225,7 @@ app.whenReady().then(() => {
     if (win && !win.isFocused()) win.flashFrame(true);
   });
 
-  // Numarul de mesaje necitite pe iconita (Windows: bulina peste iconita din bara de activitati)
+  // Unread count on the icon (Windows: a badge over the taskbar icon)
   ipcMain.on('set-badge', (_e, req) => {
     const count = Math.max(0, Math.floor(Number(req?.count) || 0));
     try {
@@ -233,10 +233,10 @@ app.whenReady().then(() => {
     } catch {}
     if (process.platform === 'win32' && win && !win.isDestroyed()) {
       const img = count && /^data:image\/png;base64,/.test(String(req?.image)) ? nativeImage.createFromDataURL(req.image) : null;
-      win.setOverlayIcon(img, count ? `${count} mesaje necitite` : '');
+      win.setOverlayIcon(img, count ? `${count} unread messages` : '');
     }
   });
-  // Cat timp (secunde) nu a fost folosit calculatorul: pentru statusul "Plecat" automat
+  // How long (seconds) the computer has been idle: for the automatic "Away" status
   ipcMain.handle('idle-seconds', () => powerMonitor.getSystemIdleTime());
   ipcMain.on('focus-window', () => {
     if (!win || win.isDestroyed()) return;
@@ -254,7 +254,7 @@ app.whenReady().then(() => {
 
   createWindow();
 
-  // Cautam actualizari la pornire si apoi la fiecare 4 ore
+  // Check for updates at startup and then every 4 hours
   setTimeout(() => checkForUpdate(), 15 * 1000);
   setInterval(() => checkForUpdate(), 4 * 60 * 60 * 1000);
 

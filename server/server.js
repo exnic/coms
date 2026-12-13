@@ -1,5 +1,5 @@
-// Coms – server de semnalizare (WebRTC), prezenta si chat text.
-// Ruleaza:  node server.js   (sau npm start)
+// Coms – signaling server (WebRTC), presence and text chat.
+// Run:  node server.js   (or npm start)
 'use strict';
 
 const http = require('http');
@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-// ---------- Configuratie ----------
+// ---------- Configuration ----------
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const DATA_PATH = path.join(__dirname, 'data.json');
 const WEB_ROOT = path.join(__dirname, '..', 'client', 'renderer');
@@ -33,26 +33,26 @@ const DEFAULT_CONFIG = {
 
 if (!fs.existsSync(CONFIG_PATH)) {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
-  console.log('[coms] Am creat config.json implicit.');
+  console.log('[coms] Created a default config.json.');
 }
-// Citire JSON tolerant la BOM (Windows PowerShell 5.1 salveaza UTF-8 cu BOM)
+// BOM-tolerant JSON reading (Windows PowerShell 5.1 saves UTF-8 with a BOM)
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8').replace(/^﻿/, ''));
 const config = { ...DEFAULT_CONFIG, ...readJson(CONFIG_PATH) };
 const PORT = Number(process.env.PORT || config.port);
 const PASSWORD_FROM_ENV = process.env.COMS_PASSWORD !== undefined;
 let PASSWORD = process.env.COMS_PASSWORD ?? config.password ?? '';
-/** Administratorii: nume din config.json ("admins": ["Leo"]). Conteaza doar daca numele e revendicat (cheie secreta). */
+/** Administrators: names from config.json ("admins": ["Leo"]). Only counts if the name is claimed (secret key). */
 const adminKeys = () => (Array.isArray(config.admins) ? config.admins : []).map((n) => String(n).trim().toLowerCase());
 
-// ---------- Istoric mesaje ----------
+// ---------- Message history ----------
 let history = {};
-/** Conversatii private: cheie (vezi dmKey) -> mesaje */
+/** Direct conversations: key (see dmKey) -> messages */
 let dms = {};
-/** Nume revendicate: nume mic -> { name, hash } (hash = sha256 al cheii secrete a persoanei) */
+/** Claimed names: lowercase name -> { name, hash } (hash = sha256 of the person's secret key) */
 let identities = {};
-/** Toti cei care au intrat vreodata: nume mic -> { name, color, firstSeen, lastSeen, lastIp, verified } */
+/** Everyone who has ever joined: lowercase name -> { name, color, firstSeen, lastSeen, lastIp, verified } */
 let members = {};
-/** Accese blocate: [{ key, name, hash, ip, at, by }] */
+/** Blocked access: [{ key, name, hash, ip, at, by }] */
 let bans = [];
 try {
   if (fs.existsSync(DATA_PATH)) {
@@ -64,10 +64,10 @@ try {
     bans = Array.isArray(d.bans) ? d.bans : [];
   }
 } catch (e) {
-  console.warn('[coms] Nu am putut citi data.json:', e.message);
+  console.warn('[coms] Could not read data.json:', e.message);
 }
 for (const c of config.textChannels) history[c.id] = history[c.id] || [];
-// Cei care si-au revendicat numele inainte de lista de membri apar si ei in lista
+// People who claimed their name before the member list existed show up in it too
 for (const [k, idn] of Object.entries(identities)) if (!members[k]) members[k] = { name: idn.name, verified: true, firstSeen: null, lastSeen: null };
 
 let saveTimer = null;
@@ -75,12 +75,12 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     fs.writeFile(DATA_PATH, JSON.stringify({ history, dms, identities, members, bans }), (err) => {
-      if (err) console.warn('[coms] Eroare la salvare:', err.message);
+      if (err) console.warn('[coms] Error while saving:', err.message);
     });
   }, 1000);
 }
 
-// Canalele create din aplicatie se salveaza in config.json
+// Channels created from the app are saved in config.json
 let configTimer = null;
 function saveConfig() {
   clearTimeout(configTimer);
@@ -92,7 +92,7 @@ function saveConfig() {
     onDisk.textChannels = config.textChannels;
     onDisk.voiceChannels = config.voiceChannels;
     fs.writeFile(CONFIG_PATH, JSON.stringify(onDisk, null, 2), (err) => {
-      if (err) console.warn('[coms] Nu am putut salva config.json:', err.message);
+      if (err) console.warn('[coms] Could not save config.json:', err.message);
     });
   }, 500);
 }
@@ -102,12 +102,12 @@ const dmKey = (a, b) => JSON.stringify([nameKey(a), nameKey(b)].sort());
 const dmMembers = (key) => JSON.parse(key);
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
-// ---------- Stare ----------
+// ---------- State ----------
 /** @type {Map<string, {id:string, ws:any, name:string, color:string, room:string|null, media:object, alive:boolean}>} */
 const clients = new Map();
 /** room id -> Set<client id> */
 const rooms = new Map();
-/** dm room id -> Set<client id> invitati (au voie sa intre) */
+/** dm room id -> Set<client id> of invited people (allowed to join) */
 const roomInvites = new Map();
 
 const voiceIds = new Set(config.voiceChannels.map((c) => c.id));
@@ -132,7 +132,7 @@ function broadcastPresence() {
   broadcast({ t: 'users', users: [...clients.values()].map(publicUser) });
 }
 
-/* ---------- Membri (si offline) + administrare ---------- */
+/* ---------- Members (including offline) + administration ---------- */
 const isAdmin = (c) => !!(c && c.verified && adminKeys().includes(nameKey(c.name)));
 const isLocalIp = (ip) => !ip || ip === '127.0.0.1' || ip === '::1';
 function publicMembers() {
@@ -169,7 +169,7 @@ function broadcastMembers() {
 function toAdmins(msg) {
   for (const c of clients.values()) if (isAdmin(c)) send(c, msg);
 }
-/** Deconecteaza pe cineva cu un mesaj (si clientii vechi nu se mai reconecteaza singuri) */
+/** Disconnects someone with a message (old clients do not reconnect by themselves either) */
 function dropClient(c, message) {
   try {
     c.ws.send(JSON.stringify({ t: 'auth-failed', reason: 'kicked', message }));
@@ -181,7 +181,7 @@ function findBan(key, secret, ip) {
   return bans.find((b) => b.key === key || (hash && b.hash === hash) || (b.ip && b.ip === ip));
 }
 function handleAdmin(client, msg) {
-  if (!isAdmin(client)) return send(client, { t: 'error', message: 'Doar administratorul serverului poate face asta.' });
+  if (!isAdmin(client)) return send(client, { t: 'error', message: 'Only the server administrator can do that.' });
   const key = nameKey(msg.name || '');
   const target = members[key];
   const done = (text) => {
@@ -192,45 +192,45 @@ function handleAdmin(client, msg) {
   switch (msg.t) {
     case 'admin-kick': {
       const conns = [...clients.values()].filter((c) => nameKey(c.name) === key);
-      if (!conns.length) return send(client, { t: 'error', message: 'Persoana nu e conectată.' });
-      if (key === nameKey(client.name)) return send(client, { t: 'error', message: 'Nu te poți deconecta singur de aici.' });
-      for (const c of conns) dropClient(c, 'Ai fost deconectat de administratorul serverului.');
-      console.warn(`[coms] ! ${client.name} l-a deconectat pe ${target?.name || key}`);
-      return done(`${target?.name || key} a fost deconectat.`);
+      if (!conns.length) return send(client, { t: 'error', message: 'That person is not connected.' });
+      if (key === nameKey(client.name)) return send(client, { t: 'error', message: 'You cannot disconnect yourself from here.' });
+      for (const c of conns) dropClient(c, 'You were disconnected by the server administrator.');
+      console.warn(`[coms] ! ${client.name} disconnected ${target?.name || key}`);
+      return done(`${target?.name || key} was disconnected.`);
     }
     case 'admin-ban': {
-      if (!target) return send(client, { t: 'error', message: 'Persoana nu există în listă.' });
-      if (key === nameKey(client.name) || adminKeys().includes(key)) return send(client, { t: 'error', message: 'Nu poți bloca un administrator.' });
-      if (bans.some((b) => b.key === key)) return send(client, { t: 'error', message: 'Persoana e deja blocată.' });
+      if (!target) return send(client, { t: 'error', message: 'That person is not in the list.' });
+      if (key === nameKey(client.name) || adminKeys().includes(key)) return send(client, { t: 'error', message: 'You cannot block an administrator.' });
+      if (bans.some((b) => b.key === key)) return send(client, { t: 'error', message: 'That person is already blocked.' });
       const ip = msg.withIp && !isLocalIp(target.lastIp) ? target.lastIp : null;
       bans.push({ key, name: target.name, hash: identities[key]?.hash || null, ip, at: Date.now(), by: client.name });
       for (const c of clients.values()) {
-        if (nameKey(c.name) === key || (ip && c.ip === ip)) dropClient(c, 'Accesul tău pe acest server a fost blocat.');
+        if (nameKey(c.name) === key || (ip && c.ip === ip)) dropClient(c, 'Your access to this server has been blocked.');
       }
-      console.warn(`[coms] ! ${client.name} l-a blocat pe ${target.name}${ip ? ` (si adresa ${ip})` : ''}`);
-      return done(`${target.name} a fost blocat${ip ? ' (și adresa lui)' : ''}.`);
+      console.warn(`[coms] ! ${client.name} blocked ${target.name}${ip ? ` (and the address ${ip})` : ''}`);
+      return done(`${target.name} was blocked${ip ? ' (and their address)' : ''}.`);
     }
     case 'admin-unban': {
       const i = bans.findIndex((b) => b.key === nameKey(msg.key || ''));
       if (i < 0) return;
       const [b] = bans.splice(i, 1);
-      console.log(`[coms] ${client.name} l-a deblocat pe ${b.name}`);
-      return done(`${b.name} a fost deblocat.`);
+      console.log(`[coms] ${client.name} unblocked ${b.name}`);
+      return done(`${b.name} was unblocked.`);
     }
     case 'admin-forget': {
       if (!target) return;
-      if ([...clients.values()].some((c) => nameKey(c.name) === key)) return send(client, { t: 'error', message: 'Persoana e conectată. Deconecteaz-o întâi.' });
-      if (adminKeys().includes(key)) return send(client, { t: 'error', message: 'Nu poți șterge un administrator.' });
+      if ([...clients.values()].some((c) => nameKey(c.name) === key)) return send(client, { t: 'error', message: 'That person is connected. Disconnect them first.' });
+      if (adminKeys().includes(key)) return send(client, { t: 'error', message: 'You cannot remove an administrator.' });
       delete members[key];
-      // Numele devine liber doar daca persoana nu e blocata (altfel ramane rezervat)
+      // The name only becomes free if the person is not blocked (otherwise it stays reserved)
       if (!bans.some((b) => b.key === key)) delete identities[key];
-      console.log(`[coms] ${client.name} l-a sters din lista pe ${target.name}`);
-      return done(`${target.name} a fost șters din listă.`);
+      console.log(`[coms] ${client.name} removed ${target.name} from the list`);
+      return done(`${target.name} was removed from the list.`);
     }
     case 'admin-password': {
-      if (PASSWORD_FROM_ENV) return send(client, { t: 'error', message: 'Parola e setată din variabila COMS_PASSWORD; schimb-o acolo.' });
+      if (PASSWORD_FROM_ENV) return send(client, { t: 'error', message: 'The password is set from the COMS_PASSWORD variable; change it there.' });
       const pw = String(msg.password || '');
-      if (pw.length < 8 || pw.length > 128) return send(client, { t: 'error', message: 'Parola trebuie să aibă între 8 și 128 de caractere.' });
+      if (pw.length < 8 || pw.length > 128) return send(client, { t: 'error', message: 'The password must have between 8 and 128 characters.' });
       PASSWORD = pw;
       config.password = pw;
       let onDisk = {};
@@ -238,9 +238,9 @@ function handleAdmin(client, msg) {
         onDisk = readJson(CONFIG_PATH);
       } catch {}
       onDisk.password = pw;
-      fs.writeFile(CONFIG_PATH, JSON.stringify(onDisk, null, 2), (err) => err && console.warn('[coms] Nu am putut salva parola:', err.message));
-      console.warn(`[coms] ! ${client.name} a schimbat parola serverului`);
-      return done('Parola serverului a fost schimbată. Cei conectați acum rămân conectați; data viitoare le trebuie parola nouă.');
+      fs.writeFile(CONFIG_PATH, JSON.stringify(onDisk, null, 2), (err) => err && console.warn('[coms] Could not save the password:', err.message));
+      console.warn(`[coms] ! ${client.name} changed the server password`);
+      return done('The server password was changed. People connected now stay connected; next time they need the new password.');
     }
   }
 }
@@ -258,7 +258,7 @@ function leaveRoom(client) {
       rooms.delete(roomId);
       roomInvites.delete(roomId);
     } else if (roomId.startsWith('dm-') && set.size === 1) {
-      // A ramas o singura persoana intr-un apel privat: ii spunem ca s-a terminat.
+      // Only one person is left in a private call: tell them it is over.
       const [lastId] = set;
       send(clients.get(lastId), { t: 'call-ended', room: roomId, by: client.id });
     }
@@ -277,15 +277,15 @@ function joinRoom(client, roomId) {
   for (const pid of peers) send(clients.get(pid), { t: 'peer-joined', id: client.id, room: roomId });
 }
 
-// ---------- Mesaje si fisiere ----------
+// ---------- Messages and files ----------
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const FILE_ID_RE = /^[a-f0-9]{24}$/;
 const filePathOf = (id) => path.join(UPLOAD_DIR, id + '.bin');
-/** token de fisiere -> client (valabil cat timp clientul e conectat) */
+/** file token -> client (valid while the client is connected) */
 const fileTokens = new Map();
 
-/** Toate listele de mesaje (canale + conversatii private) */
+/** All message lists (channels + direct conversations) */
 function* allLists() {
   yield* Object.values(history);
   yield* Object.values(dms);
@@ -297,7 +297,7 @@ function newMessage(client, extra) {
 function pushLimited(list, m) {
   list.push(m);
   if (list.length > config.historyLimit) {
-    // Fisierele din mesajele vechi, scoase din istoric, se sterg de pe disc
+    // Files from old messages that drop out of the history are deleted from disk
     for (const old of list.splice(0, list.length - config.historyLimit)) {
       if (old.file) fs.unlink(filePathOf(old.file.id), () => {});
     }
@@ -311,7 +311,7 @@ function postMessage(client, channel, extra) {
   broadcast({ t: 'chat', channel, msg: m });
 }
 
-/** Clientii conectati si verificati care poarta numele dat */
+/** Connected, verified clients with the given name */
 function clientsNamed(name) {
   const k = nameKey(name);
   return [...clients.values()].filter((c) => c.verified && nameKey(c.name) === k);
@@ -326,7 +326,7 @@ function postDm(client, toName, extra) {
   if (nameKey(toName) !== nameKey(client.name)) for (const c of clientsNamed(toName)) send(c, { t: 'dm', with: client.name, msg: m });
 }
 
-/** Conversatiile private ale unei persoane, pentru mesajul de bun venit */
+/** A person's direct conversations, for the welcome message */
 function dmsFor(name) {
   const k = nameKey(name);
   const out = [];
@@ -339,7 +339,7 @@ function dmsFor(name) {
   return out;
 }
 
-/** Unde e postat un fisier: { file, channel } sau { file, dm: cheie } */
+/** Where a file is posted: { file, channel } or { file, dm: key } */
 function findFile(id) {
   for (const [channel, list] of Object.entries(history)) {
     const m = list.find((x) => x.file?.id === id);
@@ -352,10 +352,10 @@ function findFile(id) {
   return null;
 }
 
-/** Octeti rezervati de incarcarile in curs (ca doua incarcari simultane sa nu depaseasca limita) */
+/** Bytes reserved by uploads in progress (so two simultaneous uploads cannot exceed the limit) */
 let pendingBytes = 0;
 
-/** Fisierele salvate, cu marimea si data mesajului lor (cele fara mesaj au data fisierului) */
+/** Saved files, with their size and message date (files without a message use the file date) */
 function storedFiles() {
   const msgTs = new Map();
   for (const list of allLists()) for (const m of list) if (m.file) msgTs.set(m.file.id, m.ts);
@@ -372,8 +372,8 @@ function storedFiles() {
 }
 
 /**
- * Face loc pentru un fisier nou stergand cele mai vechi fisiere, pana incape.
- * Mesajele raman in chat, dar fisierele lor sunt marcate ca expirate.
+ * Makes room for a new file by deleting the oldest files until it fits.
+ * The messages stay in the chat, but their files are marked as expired.
  */
 function makeRoom(needed) {
   const cap = Number(config.maxStorageMB) * 1024 * 1024;
@@ -395,7 +395,7 @@ function makeRoom(needed) {
     for (const list of allLists()) for (const m of list) if (m.file && set.has(m.file.id)) m.file.expired = true;
     scheduleSave();
     broadcast({ t: 'files-expired', ids: expired });
-    console.log(`[coms] spatiu plin: am sters ${expired.length} fisiere vechi`);
+    console.log(`[coms] storage full: deleted ${expired.length} old files`);
   }
   return used + needed <= cap;
 }
@@ -406,10 +406,10 @@ function cleanFileName(name) {
     .replace(/^[.\s]+/, '')
     .trim()
     .slice(0, 180);
-  return n || 'fisier';
+  return n || 'file';
 }
 
-// Tipuri afisate direct in chat; orice altceva se descarca doar ca fisier
+// Types shown directly in the chat; anything else is only downloaded as a file
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 function sendJson(res, status, obj) {
@@ -422,16 +422,16 @@ function handleUpload(req, res, client) {
   const channel = q.get('channel');
   const dmTo = q.get('dm');
   if (dmTo != null) {
-    if (!client.verified) return sendJson(res, 403, { error: 'Actualizează aplicația ca să trimiți mesaje private.' });
-    if (!identities[nameKey(dmTo)]) return sendJson(res, 400, { error: 'Persoana nu există pe server.' });
-  } else if (!textIds.has(channel)) return sendJson(res, 400, { error: 'Canal invalid.' });
+    if (!client.verified) return sendJson(res, 403, { error: 'Update the app to send direct messages.' });
+    if (!identities[nameKey(dmTo)]) return sendJson(res, 400, { error: 'That person does not exist on this server.' });
+  } else if (!textIds.has(channel)) return sendJson(res, 400, { error: 'Invalid channel.' });
   const maxBytes = Number(config.maxFileMB) * 1024 * 1024;
   const declared = Number(req.headers['content-length'] || 0);
-  if (!declared) return sendJson(res, 411, { error: 'Fisier gol.' });
-  if (declared > maxBytes) return sendJson(res, 413, { error: `Fișierul e prea mare (maxim ${config.maxFileMB} MB).` });
-  if ((client.uploads || 0) >= 3) return sendJson(res, 429, { error: 'Prea multe încărcări în același timp.' });
+  if (!declared) return sendJson(res, 411, { error: 'Empty file.' });
+  if (declared > maxBytes) return sendJson(res, 413, { error: `The file is too large (max ${config.maxFileMB} MB).` });
+  if ((client.uploads || 0) >= 3) return sendJson(res, 429, { error: 'Too many uploads at the same time.' });
   if (!makeRoom(declared)) {
-    return sendJson(res, 507, { error: 'Serverul nu mai are spațiu pentru fișiere.' });
+    return sendJson(res, 507, { error: 'The server has no space left for files.' });
   }
   client.uploads = (client.uploads || 0) + 1;
   pendingBytes += declared;
@@ -452,9 +452,9 @@ function handleUpload(req, res, client) {
   };
   req.on('data', (chunk) => {
     size += chunk.length;
-    if (size > maxBytes) fail(413, `Fișierul e prea mare (maxim ${config.maxFileMB} MB).`);
+    if (size > maxBytes) fail(413, `The file is too large (max ${config.maxFileMB} MB).`);
   });
-  req.on('aborted', () => fail(400, 'Încărcare întreruptă.'));
+  req.on('aborted', () => fail(400, 'Upload interrupted.'));
   let released = false;
   const release = () => {
     if (released) return;
@@ -462,27 +462,27 @@ function handleUpload(req, res, client) {
     pendingBytes = Math.max(0, pendingBytes - declared);
     client.uploads = Math.max(0, (client.uploads || 1) - 1);
   };
-  // Rezervarea se elibereaza abia dupa ce fisierul e salvat (sau incarcarea a esuat)
+  // The reservation is only released after the file is saved (or the upload failed)
   req.on('close', () => {
-    if (!req.complete) fail(400, 'Încărcare întreruptă.');
+    if (!req.complete) fail(400, 'Upload interrupted.');
   });
   req.pipe(out);
-  out.on('error', () => fail(500, 'Eroare la salvare.'));
+  out.on('error', () => fail(500, 'Error while saving.'));
   out.on('finish', () => {
     if (failed) return;
     fs.rename(tmp, filePathOf(id), (err) => {
       release();
-      if (err) return fail(500, 'Eroare la salvare.');
+      if (err) return fail(500, 'Error while saving.');
       const type = String(q.get('type') || '').toLowerCase();
       const file = { id, name: cleanFileName(q.get('name')), size, type: INLINE_TYPES.has(type) ? type : '' };
       const text = String(q.get('text') || '').slice(0, 4000).trim();
       if (dmTo != null) {
-        console.log(`[coms] ${client.name} a trimis privat un fisier (${Math.round(size / 1024)} KB)`);
+        console.log(`[coms] ${client.name} sent a private file (${Math.round(size / 1024)} KB)`);
         postDm(client, dmTo, { text, file });
       } else {
         if (!textIds.has(channel)) {
           fs.unlink(filePathOf(id), () => {});
-          return sendJson(res, 410, { error: 'Canalul a fost șters.' });
+          return sendJson(res, 410, { error: 'The channel was deleted.' });
         }
         console.log(`[coms] ${client.name} a trimis ${file.name} (${Math.round(size / 1024)} KB)`);
         postMessage(client, channel, { text, file });
@@ -495,7 +495,7 @@ function handleUpload(req, res, client) {
 function handleDownload(req, res, id, client) {
   const p = filePathOf(id);
   const found = findFile(id);
-  // Fisierele din conversatii private: doar pentru cei doi participanti
+  // Files from direct conversations: only for the two participants
   if (!found || (found.dm && !(client.verified && dmMembers(found.dm).includes(nameKey(client.name))))) {
     res.writeHead(404);
     return res.end('Not found');
@@ -508,7 +508,7 @@ function handleDownload(req, res, id, client) {
     return res.end('Not found');
   }
   const meta = found.file;
-  const name = meta?.name || 'fisier';
+  const name = meta?.name || 'file';
   res.writeHead(200, {
     'Content-Type': meta?.type && INLINE_TYPES.has(meta.type) ? meta.type : 'application/octet-stream',
     'Content-Length': st.size,
@@ -519,7 +519,7 @@ function handleDownload(req, res, id, client) {
   fs.createReadStream(p).pipe(res);
 }
 
-// ---------- Canale create din aplicatie ----------
+// ---------- Channels created from the app ----------
 const MAX_CHANNELS = 30;
 function cleanChannelName(name, kind) {
   let n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 32);
@@ -534,10 +534,10 @@ function handleChannelEdit(client, msg) {
   const kind = msg.kind === 'voice' ? 'voice' : 'text';
   if (msg.t === 'channel-create') {
     const list = kind === 'voice' ? config.voiceChannels : config.textChannels;
-    if (list.length >= MAX_CHANNELS) return fail(`Pot exista maxim ${MAX_CHANNELS} canale de acest tip.`);
+    if (list.length >= MAX_CHANNELS) return fail(`There can be at most ${MAX_CHANNELS} channels of this type.`);
     const name = cleanChannelName(msg.name, kind);
-    if (!name) return fail('Numele canalului nu poate fi gol.');
-    if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) return fail('Există deja un canal cu acest nume.');
+    if (!name) return fail('The channel name cannot be empty.');
+    if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) return fail('A channel with this name already exists.');
     const ch = { id: (kind === 'voice' ? 'v-' : 't-') + shortId(), name };
     if (kind === 'voice') {
       const limit = Math.max(0, Math.min(99, Math.floor(Number(msg.limit) || 0)));
@@ -548,17 +548,17 @@ function handleChannelEdit(client, msg) {
       history[ch.id] = [];
     }
     list.push(ch);
-    console.log(`[coms] ${client.name} a creat canalul ${kind} "${name}"`);
+    console.log(`[coms] ${client.name} created the ${kind} channel "${name}"`);
   } else {
     const id = String(msg.id || '');
     const isVoice = voiceIds.has(id);
-    if (!isVoice && !textIds.has(id)) return fail('Canalul nu există.');
+    if (!isVoice && !textIds.has(id)) return fail('The channel does not exist.');
     const list = isVoice ? config.voiceChannels : config.textChannels;
     const ch = list.find((c) => c.id === id);
     if (msg.t === 'channel-update') {
       const name = cleanChannelName(msg.name, isVoice ? 'voice' : 'text');
-      if (!name) return fail('Numele canalului nu poate fi gol.');
-      if (list.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) return fail('Există deja un canal cu acest nume.');
+      if (!name) return fail('The channel name cannot be empty.');
+      if (list.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) return fail('A channel with this name already exists.');
       ch.name = name;
       if (isVoice) {
         const limit = Math.max(0, Math.min(99, Math.floor(Number(msg.limit) || 0)));
@@ -566,8 +566,8 @@ function handleChannelEdit(client, msg) {
         else delete ch.limit;
       }
     } else {
-      if (list.length <= 1) return fail('Trebuie să rămână cel puțin un canal de acest tip.');
-      if (isVoice && rooms.get(id)?.size) return fail('Nu poți șterge o cameră în care sunt oameni.');
+      if (list.length <= 1) return fail('At least one channel of this type must remain.');
+      if (isVoice && rooms.get(id)?.size) return fail('You cannot delete a room that has people in it.');
       list.splice(list.indexOf(ch), 1);
       if (isVoice) voiceIds.delete(id);
       else {
@@ -576,14 +576,14 @@ function handleChannelEdit(client, msg) {
         delete history[id];
         scheduleSave();
       }
-      console.log(`[coms] ${client.name} a sters canalul "${ch.name}"`);
+      console.log(`[coms] ${client.name} deleted the channel "${ch.name}"`);
     }
   }
   saveConfig();
   broadcastChannels();
 }
 
-// ---------- Handler mesaje ----------
+// ---------- Message handler ----------
 function handle(client, msg) {
   switch (msg.t) {
     case 'chat': {
@@ -594,9 +594,9 @@ function handle(client, msg) {
       break;
     }
     case 'dm': {
-      if (!client.verified) return send(client, { t: 'error', message: 'Actualizează aplicația ca să trimiți mesaje private.' });
+      if (!client.verified) return send(client, { t: 'error', message: 'Update the app to send direct messages.' });
       const to = String(msg.to || '');
-      if (!identities[nameKey(to)]) return send(client, { t: 'error', message: 'Persoana nu există pe server.' });
+      if (!identities[nameKey(to)]) return send(client, { t: 'error', message: 'That person does not exist on this server.' });
       const text = String(msg.text || '').slice(0, 4000).trim();
       if (!text) return;
       postDm(client, to, { text });
@@ -613,12 +613,12 @@ function handle(client, msg) {
         const ch = config.voiceChannels.find((c) => c.id === roomId);
         const inside = rooms.get(roomId)?.size || 0;
         if (ch?.limit && inside >= ch.limit && client.room !== roomId) {
-          return send(client, { t: 'error', message: `Camera „${ch.name}” e plină (maxim ${ch.limit}).` });
+          return send(client, { t: 'error', message: `The room "${ch.name}" is full (max ${ch.limit}).` });
         }
         joinRoom(client, roomId);
       } else if (roomId.startsWith('dm-') && (rooms.get(roomId)?.size || roomInvites.get(roomId)?.has(client.id))) {
         const inv = roomInvites.get(roomId);
-        if (inv && !inv.has(client.id)) return send(client, { t: 'error', message: 'Nu esti invitat in acest apel.' });
+        if (inv && !inv.has(client.id)) return send(client, { t: 'error', message: 'You are not invited to this call.' });
         joinRoom(client, roomId);
       } else return;
       broadcastPresence();
@@ -658,7 +658,7 @@ function handle(client, msg) {
     }
     case 'signal': {
       const target = clients.get(msg.to);
-      // Semnalizarea e permisa doar intre persoane din aceeasi camera.
+      // Signaling is only allowed between people in the same room.
       if (!target || !client.room || target.room !== client.room) return;
       send(target, { t: 'signal', from: client.id, data: msg.data });
       break;
@@ -706,7 +706,7 @@ function handle(client, msg) {
   }
 }
 
-// ---------- HTTP (serveste si clientul web, optional) ----------
+// ---------- HTTP (also serves the web client, optional) ----------
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -717,8 +717,8 @@ const MIME = {
   '.wav': 'audio/wav'
 };
 const httpServer = http.createServer((req, res) => {
-  // Fisiere: autentificare cu tokenul primit la conectare (header, nu cookie),
-  // deci CORS deschis e sigur (aplicatia desktop are alta origine decat serverul).
+  // Files: authenticated with the token received on connect (header, not cookie),
+  // so open CORS is safe (the desktop app has a different origin than the server).
   if (req.url.startsWith('/upload') || req.url.startsWith('/files/')) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'X-Coms-Token, Content-Type');
@@ -757,7 +757,7 @@ const httpServer = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer, maxPayload: 256 * 1024 });
 
-// ---------- Protectii ----------
+// ---------- Protections ----------
 const LIMITS = {
   maxConnections: Number(config.maxConnections || 200),
   maxConnectionsPerIp: Number(config.maxConnectionsPerIp || 20),
@@ -767,14 +767,14 @@ const LIMITS = {
   msgWindowMs: 10 * 1000,
   maxMsgsPerWindow: 400
 };
-/** ip -> numar conexiuni deschise */
+/** ip -> number of open connections */
 const connsPerIp = new Map();
 /** ip -> { fails, blockedUntil } */
 const authFails = new Map();
 
-// Adresa reala a clientului. In spatele proxy-ului local (Tailscale Funnel/Serve)
-// toate conexiunile vin de la 127.0.0.1, asa ca folosim adresa trimisa de proxy.
-// Header-ul e crezut DOAR cand conexiunea vine chiar de pe acest calculator.
+// The client's real address. Behind a local proxy (Tailscale Funnel/Serve)
+// all connections come from 127.0.0.1, so we use the address sent by the proxy.
+// The header is ONLY trusted when the connection comes from this very computer.
 function clientIp(req) {
   const direct = String(req.socket.remoteAddress || '').replace('::ffff:', '');
   if (direct === '127.0.0.1' || direct === '::1') {
@@ -788,7 +788,7 @@ function clientIp(req) {
 }
 
 function passwordMatches(given) {
-  // Comparatie in timp constant (nu dezvaluie cat din parola e corect)
+  // Constant-time comparison (does not reveal how much of the password is right)
   const a = crypto.createHash('sha256').update(String(given ?? '')).digest();
   const b = crypto.createHash('sha256').update(PASSWORD).digest();
   return crypto.timingSafeEqual(a, b);
@@ -803,7 +803,7 @@ function registerAuthFail(ip) {
   if (f.fails >= LIMITS.authFailsBeforeBlock) {
     f.blockedUntil = Date.now() + LIMITS.authBlockMs;
     f.fails = 0;
-    console.warn(`[coms] ! ${ip} blocat 15 minute (prea multe parole gresite)`);
+    console.warn(`[coms] ! ${ip} blocked for 15 minutes (too many wrong passwords)`);
   }
   authFails.set(ip, f);
 }
@@ -816,10 +816,10 @@ wss.on('connection', (ws, req) => {
   let client = null;
   const ip = clientIp(req);
 
-  // Limite de conexiuni
+  // Connection limits
   const ipConns = (connsPerIp.get(ip) || 0) + 1;
   if (wss.clients.size > LIMITS.maxConnections || ipConns > LIMITS.maxConnectionsPerIp) {
-    return ws.close(1013, 'prea multe conexiuni');
+    return ws.close(1013, 'too many connections');
   }
   connsPerIp.set(ip, ipConns);
   ws.on('close', () => {
@@ -829,16 +829,16 @@ wss.on('connection', (ws, req) => {
   });
 
   if (isBlocked(ip)) {
-    ws.send(JSON.stringify({ t: 'auth-failed', message: 'Prea multe încercări greșite. Încearcă din nou peste 15 minute.' }));
+    ws.send(JSON.stringify({ t: 'auth-failed', message: 'Too many failed attempts. Try again in 15 minutes.' }));
     return ws.close();
   }
 
-  // Cine nu se prezinta in 10 secunde e deconectat
+  // Anyone who does not say hello within 10 seconds is disconnected
   const helloTimer = setTimeout(() => {
     if (!client) ws.terminate();
   }, LIMITS.helloTimeoutMs);
 
-  // Limita de mesaje (anti-spam / anti-flood)
+  // Message limit (anti-spam / anti-flood)
   let windowStart = Date.now();
   let windowCount = 0;
 
@@ -849,7 +849,7 @@ wss.on('connection', (ws, req) => {
       windowCount = 0;
     }
     if (++windowCount > LIMITS.maxMsgsPerWindow) {
-      console.warn(`[coms] ! ${client?.name || ip} deconectat (prea multe mesaje)`);
+      console.warn(`[coms] ! ${client?.name || ip} disconnected (too many messages)`);
       return ws.terminate();
     }
     let msg;
@@ -863,23 +863,23 @@ wss.on('connection', (ws, req) => {
       if (msg.t !== 'hello') return ws.terminate();
       if (PASSWORD && !passwordMatches(msg.password)) {
         registerAuthFail(ip);
-        console.warn(`[coms] ! parola gresita de la ${ip}`);
-        ws.send(JSON.stringify({ t: 'auth-failed', message: 'Parola serverului este gresita.' }));
+        console.warn(`[coms] ! wrong password from ${ip}`);
+        ws.send(JSON.stringify({ t: 'auth-failed', message: 'The server password is wrong.' }));
         return ws.close();
       }
-      let name = String(msg.name || '').trim().slice(0, 32) || 'Anonim';
-      // Numele revendicate se pot folosi doar cu cheia lor secreta
+      let name = String(msg.name || '').trim().slice(0, 32) || 'Anonymous';
+      // Claimed names can only be used with their secret key
       const claim = identities[nameKey(name)];
       const secret = typeof msg.identity === 'string' && /^[a-f0-9]{64}$/.test(msg.identity) ? msg.identity : null;
-      // Acces blocat de administrator (dupa nume, cheia aplicatiei sau adresa)
+      // Access blocked by the administrator (by name, app key or address)
       const ban = findBan(nameKey(name), secret, ip);
       if (ban) {
-        console.warn(`[coms] ! acces refuzat (blocat): "${name}" de la ${ip}`);
-        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'banned', message: 'Accesul tău pe acest server a fost blocat.' }));
+        console.warn(`[coms] ! access refused (blocked): "${name}" from ${ip}`);
+        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'banned', message: 'Your access to this server has been blocked.' }));
         return ws.close();
       }
       if (claim && claim.hash !== (secret && sha256(secret))) {
-        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'name-taken', message: `Numele „${claim.name}” e deja folosit de altcineva pe acest server. Alege alt nume.` }));
+        ws.send(JSON.stringify({ t: 'auth-failed', reason: 'name-taken', message: `The name "${claim.name}" is already used by someone else on this server. Pick another name.` }));
         return ws.close();
       }
       let verified = false;
@@ -887,8 +887,8 @@ wss.on('connection', (ws, req) => {
         if (!claim) {
           identities[nameKey(name)] = { name, hash: sha256(secret) };
           scheduleSave();
-          console.log(`[coms] numele "${name}" a fost revendicat`);
-        } else name = claim.name; // aceeasi scriere ca la prima revendicare
+          console.log(`[coms] the name "${name}" was claimed`);
+        } else name = claim.name; // same spelling as when first claimed
         verified = true;
       }
       clearTimeout(helloTimer);
@@ -930,7 +930,7 @@ wss.on('connection', (ws, req) => {
         members: publicMembers()
       });
       if (isNew) {
-        console.warn(`[coms] * persoana noua pe server: "${name}" (${ip})`);
+        console.warn(`[coms] * new person on the server: "${name}" (${ip})`);
         toAdmins({ t: 'admin-alert', kind: 'new-member', name, ip, verified });
       }
       broadcastPresence();
@@ -964,7 +964,7 @@ wss.on('connection', (ws, req) => {
   });
 });
 
-// Deconecteaza clientii morti
+// Disconnect dead clients
 setInterval(() => {
   for (const c of clients.values()) {
     if (!c.alive) {
@@ -979,6 +979,6 @@ setInterval(() => {
 }, 20000);
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`[coms] Server pornit pe portul ${PORT}${PASSWORD ? ' (cu parola)' : ''}`);
-  console.log(`[coms] Clientii se conecteaza la: ws://<IP-ul-tau>:${PORT}`);
+  console.log(`[coms] Server started on port ${PORT}${PASSWORD ? ' (with password)' : ''}`);
+  console.log(`[coms] Clients connect to: ws://<your-IP>:${PORT}`);
 });
