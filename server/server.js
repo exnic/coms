@@ -102,6 +102,7 @@ const roomInvites = new Map();
 const voiceIds = new Set(config.voiceChannels.map((c) => c.id));
 const textIds = new Set(config.textChannels.map((c) => c.id));
 
+const STATUSES = ['online', 'away', 'dnd'];
 const COLORS = ['#5865f2', '#eb459e', '#57f287', '#fee75c', '#ed4245', '#3ba55c', '#faa61a', '#9b59b6', '#1abc9c', '#e67e22'];
 
 const shortId = () => crypto.randomBytes(6).toString('hex');
@@ -114,7 +115,7 @@ function broadcast(msg, exceptId) {
   for (const c of clients.values()) if (c.id !== exceptId && c.ws.readyState === 1) c.ws.send(data);
 }
 function publicUser(c) {
-  return { id: c.id, name: c.name, color: c.color, room: c.room, media: c.media, verified: !!c.verified };
+  return { id: c.id, name: c.name, color: c.color, room: c.room, media: c.media, verified: !!c.verified, status: c.status || 'online' };
 }
 function broadcastPresence() {
   broadcast({ t: 'users', users: [...clients.values()].map(publicUser) });
@@ -504,6 +505,13 @@ function handle(client, msg) {
       broadcastPresence();
       break;
     }
+    case 'status': {
+      const st = STATUSES.includes(msg.status) ? msg.status : 'online';
+      if (client.status === st) return;
+      client.status = st;
+      broadcastPresence();
+      break;
+    }
     case 'media': {
       const m = msg.media || {};
       client.media = {
@@ -753,6 +761,7 @@ wss.on('connection', (ws, req) => {
         name,
         color: COLORS[Math.floor(Math.random() * COLORS.length)],
         room: null,
+        status: STATUSES.includes(msg.status) ? msg.status : 'online',
         media: { muted: false, deafened: false, camera: false, screen: false },
         alive: true
       };

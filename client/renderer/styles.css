@@ -189,6 +189,32 @@ input:focus, select:focus { box-shadow: 0 0 0 2px var(--accent); }
 .msg.mention-me { background: rgba(250, 166, 26, .08); box-shadow: inset 2px 0 0 #f0b232; }
 .msg.mention-me:hover { background: rgba(250, 166, 26, .12); }
 
+/* ---------- Status si mute ---------- */
+.status-dot.st-away { background: #f0b232; }
+.status-dot.st-dnd { background: #f23f43; }
+.status-dot.st-dnd::after { content: ''; position: absolute; left: 2px; right: 2px; top: 5px; height: 2px; border-radius: 1px; background: var(--bg-side); }
+.status-dot.st-away::after { content: ''; position: absolute; left: -1px; top: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--bg-side); }
+.user-panel .status-dot.st-dnd::after, .user-panel .status-dot.st-away::after { background: var(--bg-panel); }
+.dm-avatar { position: relative; overflow: visible; }
+.dm-avatar .status-dot { width: 8px; height: 8px; border-width: 2px; right: -3px; bottom: -3px; }
+.dm-avatar .status-dot.st-dnd::after { top: 3px; height: 2px; left: 1px; right: 1px; }
+.dm-avatar .status-dot.st-away::after { width: 5px; height: 5px; }
+.clickable { cursor: pointer; }
+.up-names.clickable { border-radius: 4px; padding: 2px 4px; margin-left: -4px; }
+.up-names.clickable:hover { background: rgba(255,255,255,.06); }
+.menu-pop { position: fixed; min-width: 230px; max-width: 290px; padding: 6px; }
+.menu-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); padding: 6px 8px 4px; }
+.menu-item { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; background: none; border: 0; color: var(--text);
+  padding: 7px 8px; border-radius: 4px; font: inherit; font-size: 14px; cursor: pointer; }
+.menu-item:hover { background: var(--accent, #5865f2); color: #fff; }
+.menu-item:hover .menu-hint { color: rgba(255,255,255,.8); }
+.menu-item.active { font-weight: 600; }
+.menu-item.active::after { content: '✓'; margin-left: auto; }
+.menu-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.st-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; margin-top: 4px; }
+.channel.muted-ch .ch-name, .channel.muted-ch .ch-icon { opacity: .45; }
+#btn-chat-mute.on { color: #f23f43; }
+
 /* ---------- Actualizari ---------- */
 .update-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 .update-bar { position: fixed; right: 16px; bottom: 16px; z-index: 55; background: var(--bg-panel); border: 1px solid #1e1f22; border-radius: 10px;

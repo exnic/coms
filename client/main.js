@@ -1,7 +1,7 @@
 // Coms – procesul principal Electron
 'use strict';
 
-const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell, Menu, nativeImage, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -236,6 +236,8 @@ app.whenReady().then(() => {
       win.setOverlayIcon(img, count ? `${count} mesaje necitite` : '');
     }
   });
+  // Cat timp (secunde) nu a fost folosit calculatorul: pentru statusul "Plecat" automat
+  ipcMain.handle('idle-seconds', () => powerMonitor.getSystemIdleTime());
   ipcMain.on('focus-window', () => {
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();

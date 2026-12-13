@@ -32,6 +32,8 @@ const SLASH = '<line x1="3" y1="3" x2="21" y2="21" stroke="#f23f43" stroke-width
 const P = {
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z',
   headphones: 'M12 3a9 9 0 0 0-9 9v6a3 3 0 0 0 3 3h2v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h2a3 3 0 0 0 3-3v-6a9 9 0 0 0-9-9z',
+  bell: 'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2z',
+  'bell-off': 'M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66a6.9 6.9 0 0 0-2.4 1.1L19 16.1V16zM3.3 2.3 2 3.6l3.3 3.3A7 7 0 0 0 5 9v7l-2 2v1h14.4l3 3 1.3-1.3L3.3 2.3z',
   gear: 'M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z',
   phone: 'M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1L6.6 10.8z',
   screen: 'M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v11h16V5H4zm8 2 4 4h-3v3h-2v-3H8l4-4z',
@@ -59,7 +61,10 @@ function initials(name) {
 }
 function avatar(user, size = 'md', withStatus = false) {
   const a = h('div', { class: `avatar ${size}`, style: { background: user?.color || '#5865f2' }, dataset: { speakId: user?.id || '' } }, initials(user?.name));
-  if (withStatus) a.append(h('span', { class: 'status-dot' }));
+  if (withStatus) {
+    const st = user?.id === S.me ? myStatus() : user?.status || 'online';
+    a.append(h('span', { class: `status-dot st-${st}`, title: STATUS[st]?.label || '' }));
+  }
   return a;
 }
 
@@ -116,7 +121,10 @@ const DEFAULT_SETTINGS = {
   // (necesara pentru mesajele private).
   identity: '',
   notify: 'all', // all | mentions | off
-  notifySound: true
+  notifySound: true,
+  status: 'online', // online | away | dnd
+  notifyMuteUntil: 0, // 0 = activ, -1 = pana le repornesc, altfel timestamp
+  mutedChats: {} // id conversatie -> pana cand (-1 = permanent)
 };
 function loadSettings() {
   try {
@@ -253,7 +261,7 @@ function connect() {
   }
   S.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ t: 'hello', name: S.settings.name, password: S.settings.password, identity: myIdentity() }));
+    ws.send(JSON.stringify({ t: 'hello', name: S.settings.name, password: S.settings.password, identity: myIdentity(), status: myStatus() }));
   };
   ws.onmessage = (e) => {
     let msg;
@@ -547,7 +555,7 @@ function markRead(id) {
 }
 function unreadBadge(id) {
   const { count, mentions } = unreadInfo(id);
-  if (!count) return null;
+  if (!count || chatMuted(id)) return null;
   // DM: numarul tuturor mesajelor; canal: numarul mentiunilor (altfel doar textul ingrosat)
   const n = isDm(id) ? count : mentions;
   return n ? h('span', { class: 'badge', title: `${count} necitite` }, n > 99 ? '99+' : String(n)) : null;
@@ -557,6 +565,7 @@ function updateUnreadUI() {
   let total = 0;
   let important = 0;
   for (const id of allChatIds()) {
+    if (chatMuted(id)) continue;
     const { count, mentions } = unreadInfo(id);
     total += count;
     important += isDm(id) ? count : mentions;
@@ -586,6 +595,149 @@ function badgeImage(n) {
   return c.toDataURL('image/png');
 }
 
+/* ---------- Status (online / plecat / nu deranjati) si mute ---------- */
+const STATUS = {
+  online: { label: 'Online', color: 'var(--green)' },
+  away: { label: 'Plecat', color: '#f0b232' },
+  dnd: { label: 'Nu deranjați', color: '#f23f43' }
+};
+const MUTE_FOR = [
+  ['15 minute', 15 * 60e3],
+  ['1 oră', 60 * 60e3],
+  ['8 ore', 8 * 60 * 60e3],
+  ['24 de ore', 24 * 60 * 60e3],
+  ['Până le repornesc', -1]
+];
+let autoAway = false;
+const myStatus = () => (S.settings.status === 'online' && autoAway ? 'away' : S.settings.status || 'online');
+const activeUntil = (u) => u === -1 || (u > 0 && u > Date.now());
+const notifyMuted = () => activeUntil(S.settings.notifyMuteUntil || 0);
+const notificationsSilenced = () => S.settings.status === 'dnd' || notifyMuted();
+function chatMuted(id) {
+  return activeUntil((S.settings.mutedChats || {})[id] || 0);
+}
+function untilText(u) {
+  if (u === -1) return 'până le repornești';
+  const d = new Date(u);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return 'până ' + (sameDay ? 'la ' : `pe ${d.toLocaleDateString('ro-RO', { day: 'numeric', month: 'short' })} la `) + d.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+}
+function sendStatus() {
+  send({ t: 'status', status: myStatus() });
+  renderUserPanel();
+}
+function setStatus(st) {
+  S.settings.status = st;
+  saveSettings();
+  sendStatus();
+  updateUnreadUI();
+}
+function muteNotifications(ms) {
+  S.settings.notifyMuteUntil = ms === 0 ? 0 : ms === -1 ? -1 : Date.now() + ms;
+  saveSettings();
+  renderUserPanel();
+  toast(ms === 0 ? 'Notificările au fost repornite.' : `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}.`);
+}
+function muteChat(id, ms) {
+  const m = (S.settings.mutedChats = { ...(S.settings.mutedChats || {}) });
+  if (ms === 0) delete m[id];
+  else m[id] = ms === -1 ? -1 : Date.now() + ms;
+  saveSettings();
+  renderHeader();
+  updateUnreadUI();
+}
+/** Meniu mic sub/langa un element */
+function popMenu(anchor, items, { above = false } = {}) {
+  closePopover();
+  const menu = h(
+    'div',
+    { class: 'popover menu-pop' },
+    ...items.map((it) =>
+      it === '-'
+        ? h('div', { class: 'p-sep' })
+        : it.title
+          ? h('div', { class: 'menu-title' }, it.title)
+          : h(
+              'button',
+              {
+                class: `menu-item ${it.active ? 'active' : ''}`,
+                onclick: () => {
+                  closePopover();
+                  it.run();
+                }
+              },
+              it.dot ? h('span', { class: 'st-dot', style: { background: it.dot } }) : null,
+              h('div', {}, h('div', {}, it.label), it.hint ? h('div', { class: 'menu-hint' }, it.hint) : null)
+            )
+    )
+  );
+  $('#popover-root').append(menu);
+  const r = anchor.getBoundingClientRect();
+  const mr = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - mr.width - 8)) + 'px';
+  menu.style.top = (above ? Math.max(8, r.top - mr.height - 8) : Math.min(r.bottom + 6, innerHeight - mr.height - 8)) + 'px';
+  const onDoc = (ev) => {
+    if (!menu.contains(ev.target)) closePopover();
+  };
+  setTimeout(() => document.addEventListener('mousedown', onDoc), 0);
+  popClose = () => {
+    document.removeEventListener('mousedown', onDoc);
+    menu.remove();
+  };
+}
+function openStatusMenu(e) {
+  const muted = notifyMuted();
+  popMenu(
+    e.currentTarget,
+    [
+      { title: 'Status' },
+      ...Object.entries(STATUS).map(([k, v]) => ({
+        label: v.label,
+        dot: v.color,
+        active: S.settings.status === k || (!S.settings.status && k === 'online'),
+        hint: k === 'away' ? 'Apari plecat. Se pune și singur după 10 minute fără activitate.' : k === 'dnd' ? 'Fără notificări, sunete sau sonerie la apeluri.' : null,
+        run: () => setStatus(k)
+      })),
+      '-',
+      { title: muted ? `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}` : 'Pune notificările pe mute' },
+      ...(muted ? [{ label: 'Repornește notificările', run: () => muteNotifications(0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteNotifications(ms) })))
+    ],
+    { above: true }
+  );
+}
+function openChatMuteMenu(e) {
+  const id = S.currentText;
+  if (!chatExists(id)) return;
+  const name = isDm(id) ? chatTitle(id) : '#' + chatTitle(id);
+  popMenu(e.currentTarget, [
+    { title: chatMuted(id) ? `${name} e pe mute ${untilText(S.settings.mutedChats[id])}` : `Pune ${name} pe mute` },
+    ...(chatMuted(id) ? [{ label: 'Scoate de pe mute', run: () => muteChat(id, 0) }] : MUTE_FOR.map(([l, ms]) => ({ label: l, run: () => muteChat(id, ms) })))
+  ]);
+}
+// Plecat automat dupa 10 minute fara activitate (in aplicatie: tot calculatorul; in browser: pagina)
+let lastActivity = Date.now();
+for (const ev of ['mousemove', 'keydown', 'mousedown', 'wheel']) addEventListener(ev, () => (lastActivity = Date.now()), { passive: true, capture: true });
+setInterval(async () => {
+  let idle = (Date.now() - lastActivity) / 1000;
+  if (window.coms?.idleSeconds) idle = await window.coms.idleSeconds().catch(() => idle);
+  const now = idle >= 600;
+  if (now !== autoAway) {
+    autoAway = now;
+    if (S.ws?.readyState === 1) sendStatus();
+  }
+  // Expirarea mute-urilor temporare
+  const m = S.settings.mutedChats || {};
+  let changed = false;
+  for (const [k, u] of Object.entries(m)) if (!activeUntil(u)) (delete m[k], (changed = true));
+  if (S.settings.notifyMuteUntil && !notifyMuted()) (S.settings.notifyMuteUntil = 0), (changed = true);
+  if (changed) {
+    saveSettings();
+    renderUserPanel();
+    renderHeader();
+    updateUnreadUI();
+  }
+}, 30000);
+
 /* ---------- Notificari ---------- */
 function askNotifyPermission() {
   if (!('Notification' in window) || Notification.permission !== 'default') return;
@@ -596,7 +748,7 @@ function onIncomingMessage(id, m) {
   if (isViewing(id)) return markRead(id);
   updateUnreadUI();
   const mode = S.settings.notify || 'all';
-  if (mode === 'off') return;
+  if (mode === 'off' || notificationsSilenced() || chatMuted(id)) return;
   if (mode === 'mentions' && !isDm(id) && !mentionsMe(m)) return;
   if (S.settings.notifySound !== false) sounds.message();
   window.coms?.attention?.();
@@ -1208,7 +1360,7 @@ function renderTextChannels() {
       h(
         'div',
         {
-          class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${unreadInfo(c.id).count ? 'unread' : ''}`,
+          class: `channel ${S.view === 'chat' && S.currentText === c.id ? 'active' : ''} ${chatMuted(c.id) ? 'muted-ch' : unreadInfo(c.id).count ? 'unread' : ''}`,
           onclick: () => openText(c.id),
           oncontextmenu: (e) => (e.preventDefault(), openChannelDialog('text', c))
         },
@@ -1234,11 +1386,16 @@ function renderDmList() {
       return h(
         'div',
         {
-          class: `channel ${S.view === 'chat' && S.currentText === id ? 'active' : ''} ${unreadInfo(id).count ? 'unread' : ''}`,
+          class: `channel ${S.view === 'chat' && S.currentText === id ? 'active' : ''} ${chatMuted(id) ? 'muted-ch' : unreadInfo(id).count ? 'unread' : ''}`,
           onclick: () => openText(id),
-          title: online.has(k) ? 'Online' : 'Offline'
+          title: online.has(k) ? STATUS[u?.status || 'online'].label : 'Offline'
         },
-        h('div', { class: `avatar dm-avatar`, style: { background: u?.color || '#4e5058', opacity: online.has(k) ? 1 : 0.5 } }, initials(d.name)),
+        h(
+          'div',
+          { class: `avatar dm-avatar`, style: { background: u?.color || '#4e5058', opacity: online.has(k) ? 1 : 0.5 } },
+          initials(d.name),
+          u ? h('span', { class: `status-dot st-${u.status || 'online'}` }) : null
+        ),
         h('span', { class: 'ch-name' }, d.name),
         unreadBadge(id)
       );
@@ -1357,7 +1514,12 @@ function renderUserPanel() {
   const m = me();
   $('#me-avatar-wrap').replaceChildren(avatar(m, 'md', true));
   $('#me-name').textContent = m.name || S.settings.name;
-  $('#me-status').textContent = S.room ? 'În apel' : 'Online';
+  const st = myStatus();
+  let text = S.room ? 'În apel' : STATUS[st].label;
+  if (st === 'away' && autoAway && S.settings.status === 'online') text = 'Plecat (inactiv)';
+  if (notifyMuted() && st !== 'dnd') text += ' · 🔕';
+  $('#me-status').textContent = text;
+  $('#me-status').title = notifyMuted() ? `Notificări pe mute ${untilText(S.settings.notifyMuteUntil)}` : '';
 }
 
 function renderControls() {
@@ -1396,6 +1558,12 @@ function renderHeader() {
     $('#mh-title').textContent = chatTitle(S.currentText);
   }
   $('#btn-back-call').classList.toggle('hidden', !(S.room && S.view === 'chat'));
+  const mb = $('#btn-chat-mute');
+  const muted = chatMuted(S.currentText);
+  mb.classList.toggle('hidden', !!inCall || !chatExists(S.currentText));
+  mb.classList.toggle('on', muted);
+  mb.innerHTML = icon(muted ? 'bell-off' : 'bell');
+  mb.title = muted ? `Pe mute ${untilText(S.settings.mutedChats[S.currentText])}` : 'Pune conversația pe mute';
 }
 
 function renderMembers() {
@@ -1405,7 +1573,9 @@ function renderMembers() {
   $('#member-list').replaceChildren(
     ...users.map((u) => {
       let sub = '';
+      const st = u.id === S.me ? myStatus() : u.status || 'online';
       if (u.room) sub = S.voiceChannels.find((c) => c.id === u.room) ? `🔊 ${S.voiceChannels.find((c) => c.id === u.room).name}` : '📞 În apel privat';
+      else if (st !== 'online') sub = STATUS[st].label;
       const callBtn =
         u.id !== S.me
           ? h('button', {
@@ -2044,6 +2214,8 @@ function showIncoming(msg) {
   const close = openModal(box, { dismissable: false });
   const timer = setTimeout(() => answer(false), 35000);
   S.incoming = { room: msg.room, from: msg.from, close, timer };
+  // Nu deranjati: apelul apare, dar fara sonerie si fara notificare
+  if (notificationsSilenced()) return;
   startRing('incoming');
   window.coms?.attention?.();
   if (document.hidden || !document.hasFocus()) {
@@ -2426,6 +2598,13 @@ $('#btn-mute').addEventListener('click', toggleMute);
 $('#btn-deafen').addEventListener('click', toggleDeafen);
 $('#btn-settings').innerHTML = icon('gear');
 $('#btn-settings').addEventListener('click', openSettings);
+$('#btn-chat-mute').addEventListener('click', openChatMuteMenu);
+// Click pe avatar/nume in coltul din stanga jos: status si mute notificari
+for (const sel of ['#me-avatar-wrap', '.up-names']) {
+  $(sel).classList.add('clickable');
+  $(sel).title = 'Status și notificări';
+  $(sel).addEventListener('click', openStatusMenu);
+}
 $('#btn-members').innerHTML = icon('users');
 $('#btn-members').addEventListener('click', () => {
   S.showMembers = !S.showMembers;
