@@ -1546,36 +1546,84 @@ async function openSettings() {
     turnPass: h('input', { type: 'password', value: st.turnPass })
   };
 
-  // Indicator nivel microfon (test)
+  // Test microfon: indicator de nivel + "Asculta-te" (iti auzi microfonul in casti).
+  // Folosim aceleasi setari (suprimare zgomot / anulare ecou) ca in apel,
+  // ca sa auzi exact ce aud ceilalti.
   const meterFill = h('div');
+  const loopChk = h('input', { type: 'checkbox' });
+  const loopEl = new Audio();
+  loopEl.autoplay = true;
   let testStream = null;
+  let testSrc = null;
   let testRaf = 0;
+  let testToken = 0;
+  const applyLoopback = () => {
+    if (loopChk.checked && testStream) {
+      if (loopEl.srcObject !== testStream) loopEl.srcObject = testStream;
+      if (loopEl.setSinkId) loopEl.setSinkId(f.speaker.value || '').catch(() => {});
+      loopEl.play().catch(() => {});
+    } else {
+      loopEl.pause();
+      loopEl.srcObject = null;
+    }
+  };
   const startTest = async () => {
     stopTest();
+    const token = ++testToken;
+    let stream;
     try {
-      testStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: f.mic.value ? { exact: f.mic.value } : undefined } });
-      const c = ctx();
-      const src = c.createMediaStreamSource(testStream);
-      const an = c.createAnalyser();
-      an.fftSize = 512;
-      src.connect(an);
-      const data = new Uint8Array(an.fftSize);
-      const loop = () => {
-        an.getByteTimeDomainData(data);
-        let sum = 0;
-        for (const v of data) sum += ((v - 128) / 128) ** 2;
-        meterFill.style.width = Math.min(100, Math.sqrt(sum / data.length) * 400) + '%';
-        testRaf = requestAnimationFrame(loop);
-      };
-      loop();
-    } catch {}
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: f.mic.value ? { exact: f.mic.value } : undefined,
+          echoCancellation: f.ec.checked,
+          noiseSuppression: f.ns.checked,
+          autoGainControl: true
+        }
+      });
+    } catch (e) {
+      console.warn('mic test', e);
+      meterFill.style.width = '0';
+      if (loopChk.checked) toast('Nu am acces la microfon pentru test.', 'error');
+      return;
+    }
+    if (token !== testToken) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    testStream = stream;
+    const c = ctx();
+    testSrc = c.createMediaStreamSource(testStream);
+    const an = c.createAnalyser();
+    an.fftSize = 512;
+    testSrc.connect(an);
+    const data = new Uint8Array(an.fftSize);
+    const loop = () => {
+      an.getByteTimeDomainData(data);
+      let sum = 0;
+      for (const v of data) sum += ((v - 128) / 128) ** 2;
+      meterFill.style.width = Math.min(100, Math.sqrt(sum / data.length) * 400) + '%';
+      testRaf = requestAnimationFrame(loop);
+    };
+    loop();
+    applyLoopback();
   };
   const stopTest = () => {
+    testToken++;
     cancelAnimationFrame(testRaf);
+    safe(() => testSrc?.disconnect());
+    testSrc = null;
+    loopEl.pause();
+    loopEl.srcObject = null;
     testStream?.getTracks().forEach((t) => t.stop());
     testStream = null;
+    meterFill.style.width = '0';
   };
-  f.mic.addEventListener('change', startTest);
+  loopChk.addEventListener('change', () => {
+    if (loopChk.checked && !testStream) startTest();
+    else applyLoopback();
+  });
+  for (const el of [f.mic, f.ns, f.ec]) el.addEventListener('change', startTest);
+  f.speaker.addEventListener('change', applyLoopback);
   if (!S.room) startTest();
 
   const save = async () => {
@@ -1621,6 +1669,12 @@ async function openSettings() {
       h('div', { class: 'section-title' }, 'Voce și video'),
       h('label', {}, 'Microfon', f.mic),
       h('div', { class: 'meter', title: 'Vorbește pentru a testa microfonul' }, meterFill),
+      h(
+        'label',
+        { class: 'check toggle' },
+        h('span', { class: 'switch' }, loopChk, h('span', { class: 'slider' })),
+        h('span', {}, 'Ascultă-te ', h('span', { class: 'hint' }, '— îți auzi microfonul în căști (folosește căști, altfel apare microfonie)'))
+      ),
       h('label', {}, 'Ieșire audio', f.speaker),
       h('label', {}, 'Cameră', f.cam),
       h('label', { class: 'check' }, f.ns, 'Suprimare zgomot'),
