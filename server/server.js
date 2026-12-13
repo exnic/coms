@@ -33,14 +33,16 @@ if (!fs.existsSync(CONFIG_PATH)) {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
   console.log('[coms] Am creat config.json implicit.');
 }
-const config = { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) };
+// Citire JSON tolerant la BOM (Windows PowerShell 5.1 salveaza UTF-8 cu BOM)
+const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8').replace(/^﻿/, ''));
+const config = { ...DEFAULT_CONFIG, ...readJson(CONFIG_PATH) };
 const PORT = Number(process.env.PORT || config.port);
 const PASSWORD = process.env.COMS_PASSWORD ?? config.password ?? '';
 
 // ---------- Istoric mesaje ----------
 let history = {};
 try {
-  if (fs.existsSync(DATA_PATH)) history = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8')).history || {};
+  if (fs.existsSync(DATA_PATH)) history = readJson(DATA_PATH).history || {};
 } catch (e) {
   console.warn('[coms] Nu am putut citi data.json:', e.message);
 }
