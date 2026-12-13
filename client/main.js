@@ -93,7 +93,8 @@ function getUpdater() {
   });
   updater.on('error', (err) => {
     console.warn('actualizare:', err?.message);
-    tell({ state: 'error' });
+    // Eroarea conteaza doar daca o descarcare era in curs
+    if (updateBusy || !updateReady) tell({ state: 'error' });
   });
   return updater;
 }
@@ -111,6 +112,11 @@ async function checkForUpdate(manual = false) {
     return { ...base, latest, available: !!r?.isUpdateAvailable };
   } catch (e) {
     console.warn('verificare actualizare:', e.message);
+    // Ultimul release de pe GitHub nu are fisier de actualizare (ex. versiunile
+    // publicate inainte de aceasta functie): nu exista nimic nou de instalat.
+    if (['ERR_UPDATER_CHANNEL_FILE_NOT_FOUND', 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND', 'ERR_UPDATER_NO_PUBLISHED_VERSIONS'].includes(e.code)) {
+      return { ...base, available: false };
+    }
     return { ...base, error: true };
   } finally {
     updateBusy = false;

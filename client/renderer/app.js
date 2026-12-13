@@ -1929,7 +1929,7 @@ function updateSection() {
     if (!r.supported) status.textContent = '— actualizările automate merg doar în varianta instalată (Windows) și AppImage.';
     else if (UPD.state === 'ready' || r.ready) status.textContent = `— versiunea ${UPD.version || r.ready} e descărcată, se instalează la repornire.`;
     else if (UPD.state === 'downloading' || UPD.state === 'progress') status.textContent = `— se descarcă ${UPD.version || ''}… ${UPD.percent || 0}%`;
-    else if (r.error) status.textContent = '— nu am putut verifica (fără internet?).';
+    else if (r.error) status.textContent = '— nu am putut verifica acum, încerc din nou mai târziu.';
     else if (r.available === false || (r.latest && r.latest === r.current)) status.textContent = '— ai ultima versiune.';
     else status.textContent = '';
   };
